@@ -20,3 +20,19 @@ Desktop.ini
 /logs/
 /output/
 /dist/
+
+# Local scratch, screenshots, and handoff notes (do not commit)
+/public/
+/screenshots/
+*handoff*
+*handover*
+*instructions*.txt
+*instructions*.md
+*.png
+*.jpg
+*.jpeg
+*.gif
+*.webp
+*.bmp
+*.tif
+*.tiff
