@@ -191,8 +191,19 @@ function Get-WindowsOsInfo {
     $ubr         = Get-RegValueSafe -Path $cv -Name 'UBR'
     $buildNum    = 0
     [void][int]::TryParse($buildStr, [ref]$buildNum)
-    $verLabel    = if (-not [string]::IsNullOrEmpty($displayVer)) { $displayVer } elseif (-not [string]::IsNullOrEmpty($releaseId)) { $releaseId } else { 'Unknown' }
-    $osFamily    = if ($buildNum -ge 22000) { 'Windows 11' } elseif ($buildNum -ge 10240) { 'Windows 10' } else { 'Windows (Legacy)' }
+    if ($buildNum -le 0) {
+        try { $buildNum = [int][System.Environment]::OSVersion.Version.Build } catch { $buildNum = 0 }
+    }
+    $verLabel = if (-not [string]::IsNullOrEmpty($displayVer)) {
+        $displayVer
+    } elseif (-not [string]::IsNullOrEmpty($releaseId)) {
+        $releaseId
+    } elseif ($buildNum -eq 10240) {
+        '1507'
+    } else {
+        'Unknown'
+    }
+    $osFamily = if ($buildNum -ge 22000) { 'Windows 11' } elseif ($buildNum -ge 10240) { 'Windows 10' } else { 'Windows (Legacy)' }
     if ($buildNum -ge 22000 -and $productName -match '^Windows 10\b') {
         $productName = $productName -replace '^Windows 10\b', 'Windows 11'
     }
@@ -207,6 +218,51 @@ function Get-WindowsOsInfo {
         FullBuild   = $fullBuild
         Arch        = $arch
     }
+}
+
+function Get-SecureBootStateSafe {
+    # Layer 1: Official SecureBoot PowerShell cmdlet
+    try {
+        $enabled = Confirm-SecureBootUEFI
+        return New-Object PSObject -Property @{ Supported = $true; Enabled = [bool]$enabled; Source = 'Confirm-SecureBootUEFI' }
+    } catch { }
+
+    # Layer 2: Kernel SecureBoot\State & PEFirmwareType registry fallback (all Windows 10/11 builds)
+    $sbRegVal = Get-RegValueSafe -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\SecureBoot\State' -Name 'UEFISecureBootEnabled'
+    if ($null -ne $sbRegVal) {
+        return New-Object PSObject -Property @{ Supported = $true; Enabled = ([int]$sbRegVal -eq 1); Source = 'RegistryFallback' }
+    }
+    $peFw = Get-RegValueSafe -Path 'HKLM:\SYSTEM\CurrentControlSet\Control' -Name 'PEFirmwareType'
+    if ($null -ne $peFw -and [int]$peFw -eq 2) {
+        return New-Object PSObject -Property @{ Supported = $true; Enabled = $false; Source = 'PEFirmwareTypeFallback' }
+    }
+    return New-Object PSObject -Property @{ Supported = $false; Enabled = $false; Source = 'UnsupportedOrLegacyBIOS' }
+}
+
+function Get-SecureBootTaskSafe {
+    # Layer 1: ScheduledTasks PowerShell module
+    try {
+        $t = Get-ScheduledTask -TaskPath '\Microsoft\Windows\PI\' -TaskName 'Secure-Boot-Update' -ErrorAction Stop
+        if ($null -ne $t) {
+            $st = [string]$t.State
+            return New-Object PSObject -Property @{ Exists = $true; Disabled = ($st -eq 'Disabled'); State = $st; Source = 'ScheduledTasks' }
+        }
+    } catch { }
+
+    # Layer 2: Native schtasks.exe CLI fallback (older/minimal Windows 10 builds)
+    try {
+        $schExe = Join-Path $env:SYS_DIR 'schtasks.exe'
+        if (Test-Path $schExe) {
+            $out = (& $schExe /query /tn '\Microsoft\Windows\PI\Secure-Boot-Update' /fo LIST 2>&1 | Out-String)
+            if ($LASTEXITCODE -eq 0) {
+                $isDis = ($out -match '(?im)^\s*(Status|Scheduled Task State)\s*:\s*Disabled\b')
+                $st = if ($isDis) { 'Disabled (schtasks)' } else { 'Present (schtasks)' }
+                return New-Object PSObject -Property @{ Exists = $true; Disabled = $isDis; State = $st; Source = 'schtasks' }
+            }
+        }
+    } catch { }
+
+    return New-Object PSObject -Property @{ Exists = $false; Disabled = $false; State = 'NotFound'; Source = 'None' }
 }
 
 function Get-BitLockerStatusSafe {
@@ -418,16 +474,15 @@ function Invoke-SecureBootEnrollment {
     Write-Host '[CHECK 2/7] Verifying UEFI Secure Boot state, SetupMode, and current certificates...'
     Import-Module SecureBoot -ErrorAction SilentlyContinue
 
-    try {
-        $sbEnabled = Confirm-SecureBootUEFI
-    } catch {
+    $sbInfo = Get-SecureBootStateSafe
+    if (-not $sbInfo.Supported) {
         Write-Host '[BLOCKED] Secure Boot is unsupported or system is booted in Legacy/CSM mode.' -ForegroundColor Red
         Write-Host '          Switch firmware from Legacy/CSM to UEFI Native mode before proceeding.' -ForegroundColor Gray
         Set-TerminalProgress -State 2 -Percent 100
         $script:ExitCode = 3
         return
     }
-    if (-not $sbEnabled) {
+    if (-not $sbInfo.Enabled) {
         Write-Host '[BLOCKED] Secure Boot is currently DISABLED in UEFI firmware.' -ForegroundColor Red
         Write-Host '          Enable Secure Boot in UEFI/BIOS settings before proceeding.' -ForegroundColor Gray
         Set-TerminalProgress -State 2 -Percent 100
@@ -479,7 +534,7 @@ function Invoke-SecureBootEnrollment {
     $status   = Get-RegValueSafe -Path $servPath -Name 'UEFICA2023Status'
 
     $needs3p2023    = $has3p2011 -and (-not $has3p2023 -or -not $hasOptRom2023)
-    $bootMgrReady   = ($capable -eq 2) -or ($status -eq 'Updated')
+    $bootMgrReady   = if ($null -ne $capable) { [int]$capable -ge 2 } else { ($status -eq 'Updated') }
     $fullyCompliant = $has2023 -and $kek2023 -and $bootMgrReady -and (-not $needs3p2023)
 
     if ($fullyCompliant) {
@@ -497,16 +552,15 @@ function Invoke-SecureBootEnrollment {
     Set-TerminalProgress -State 1 -Percent 42
     Write-Host '[CHECK 3/7] Verifying Secure-Boot-Update scheduled task and 2023 CA payloads...'
 
-    $task = $null
-    try { $task = Get-ScheduledTask -TaskPath '\Microsoft\Windows\PI\' -TaskName 'Secure-Boot-Update' -ErrorAction SilentlyContinue } catch { }
-    if ($null -eq $task) {
+    $sbTaskInfo = Get-SecureBootTaskSafe
+    if (-not $sbTaskInfo.Exists) {
         Write-Host '[BLOCKED] Scheduled task \Microsoft\Windows\PI\Secure-Boot-Update is missing.' -ForegroundColor Red
         Write-Host '          Install current Windows Cumulative Updates (or Windows 10 ESU/LTSC updates), reboot, and retry.' -ForegroundColor Gray
         Set-TerminalProgress -State 2 -Percent 100
         $script:ExitCode = 9
         return
     }
-    if ($task.State -eq 'Disabled') {
+    if ($sbTaskInfo.Disabled) {
         Write-Host '[BLOCKED] Scheduled task \Microsoft\Windows\PI\Secure-Boot-Update is DISABLED.' -ForegroundColor Red
         Write-Host '          Enable the scheduled task first, then re-run this script.' -ForegroundColor Gray
         Set-TerminalProgress -State 2 -Percent 100
@@ -527,7 +581,7 @@ function Invoke-SecureBootEnrollment {
         $script:ExitCode = 9
         return
     }
-    Write-Host ('[PASS] Task ready (' + $task.State + '); ' + $allBins.Count + ' payload file(s) found (' + (($caBins | Select-Object -First 4 | ForEach-Object { $_.Name }) -join ', ') + ').') -ForegroundColor Green
+    Write-Host ('[PASS] Task ready (' + $sbTaskInfo.State + '); ' + $allBins.Count + ' payload file(s) found (' + (($caBins | Select-Object -First 4 | ForEach-Object { $_.Name }) -join ', ') + ').') -ForegroundColor Green
 
     # ========================================================================
     # [CHECK 4/7] PENDING OS REBOOT & SAME-REBOOT OEM BIOS UPDATE GUARD
@@ -700,6 +754,8 @@ function Invoke-SecureBootEnrollment {
     Write-Host '============================================================================' -ForegroundColor Cyan
 
     $availAfter = ConvertTo-UInt32Safe -Value (Get-RegValueSafe -Path $sbPath -Name 'AvailableUpdates')
+    $availPol   = ConvertTo-UInt32Safe -Value (Get-RegValueSafe -Path $servPath -Name 'AvailableUpdatesPolicy')
+    $bucketConf = Get-RegValueSafe -Path $servPath -Name 'BucketConfidenceLevel'
     $optOut     = Get-RegValueSafe -Path $sbPath   -Name 'HighConfidenceOptOut'
     $muOptIn    = Get-RegValueSafe -Path $sbPath   -Name 'MicrosoftUpdateManagedOptIn'
     $uefiStatus = Get-RegValueSafe -Path $servPath -Name 'UEFICA2023Status'
@@ -721,6 +777,9 @@ function Invoke-SecureBootEnrollment {
     }
 
     Write-Host ('  AvailableUpdates Flag   : ' + $availDisplay)
+    if ($null -ne $availPol) {
+        Write-Host ('  AvailableUpdatesPolicy  : ' + ('0x{0:X4}' -f $availPol) + ' [' + (Format-AvailableUpdatesFlags -Mask $availPol) + ']') -ForegroundColor Cyan
+    }
     Write-Host ('  UEFICA2023Status        : ' + $(if ($uefiStatus) { $uefiStatus } else { 'Not yet reported (Pending Reboot)' }))
     Write-Host ('  WindowsUEFICA2023Capable: ' + $(if ($null -ne $capAfter) { $capAfter } else { 'Not Reported' }))
     if ($optOut -eq 1) {
@@ -728,6 +787,9 @@ function Invoke-SecureBootEnrollment {
     }
     if ($null -ne $muOptIn) {
         Write-Host ('  MicrosoftUpdateManaged  : ' + $muOptIn) -ForegroundColor Gray
+    }
+    if (-not [string]::IsNullOrEmpty([string]$bucketConf)) {
+        Write-Host ('  CFR Bucket Confidence   : ' + $bucketConf) -ForegroundColor Gray
     }
     if ($null -ne $evtInfo) {
         $evtDesc = if ($evtInfo.Id -eq 1808) { '2023 CA Update Completed' } else { '2023 CA Available / Pending Reboot' }
