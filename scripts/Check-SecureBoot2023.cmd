@@ -1,71 +1,89 @@
 @echo off
-setlocal EnableExtensions
-:: Version: 2.0.0
-:: Windows 10 & Windows 11 UEFI Secure Boot 2023 Verification Audit (Read-Only)
+setlocal EnableExtensions DisableDelayedExpansion
+:: Version: 3.1.0
+:: Target : Windows 11 25H2 and Newer (Build 26200+, x64 / ARM64)
+:: Role   : UEFI Secure Boot 2023 Readiness Audit (Read-Only Main Standalone)
 
 :: ============================================================================
-::  0. RESOLVE 64-BIT SYSTEM PATHS, UAC ELEVATION & OPTIONAL WINDOWS TERMINAL
+::  0. RESOLVE 64-BIT SYSTEM PATHS, ADMIN CHECK & AUTO WINDOWS TERMINAL LAUNCH
 :: ============================================================================
 set "SYS_DIR=%WINDIR%\System32"
 if defined PROCESSOR_ARCHITEW6432 set "SYS_DIR=%WINDIR%\Sysnative"
 set "PS_EXE=%SYS_DIR%\WindowsPowerShell\v1.0\powershell.exe"
 set "SCRIPT_PATH=%~f0"
+set "WT_TITLE=Windows 11 25H2+ Secure Boot 2023 Audit (v3.1.0)"
 
-net session >nul 2>&1
-if errorlevel 1 (
-    echo [WARNING] This script was NOT launched as Administrator.
-    echo           Administrator privileges are required to inspect UEFI NVRAM,
-    echo           BitLocker/Device Encryption, TPM, and system event logs.
+set "IS_ADMIN=0"
+"%SYS_DIR%\fltmc.exe" >nul 2>&1
+if not errorlevel 1 set "IS_ADMIN=1"
+if "%IS_ADMIN%"=="1" goto ADMIN_OK
+
+"%SYS_DIR%\whoami.exe" /groups 2>nul | "%SYS_DIR%\findstr.exe" /C:"S-1-5-16-12288" >nul 2>&1
+if not errorlevel 1 set "IS_ADMIN=1"
+if "%IS_ADMIN%"=="1" goto ADMIN_OK
+
+echo [WARNING] This script was NOT launched as Administrator.
+echo           Administrator privileges are required to inspect UEFI NVRAM,
+echo           BitLocker/Device Encryption, TPM, WinCS flags, and event logs.
+echo.
+"%SYS_DIR%\choice.exe" /C YN /T 60 /D N /N /M "Elevate to Administrator via User Account Control (UAC) now? [Y/N] (60s, default No): "
+if errorlevel 2 (
     echo.
-    choice /C YN /T 60 /D N /N /M "Elevate to Administrator via User Account Control (UAC) now? [Y/N]: "
-    if errorlevel 2 (
-        echo.
-        echo [ABORTED] Elevation declined or timed out. Right-click the script and select
-        echo           "Run as administrator" when ready.
-        pause
-        exit /b 1
-    )
-    "%PS_EXE%" -NoProfile -ExecutionPolicy Bypass -Command "Set-StrictMode -Version 2.0; try { $q = [char]34; $cmd = Join-Path $env:SYS_DIR 'cmd.exe'; $wd = Split-Path -Parent $env:SCRIPT_PATH; $arg = '/d /c ' + $q + $q + $env:SCRIPT_PATH + $q + $q; Start-Process -FilePath $cmd -ArgumentList $arg -WorkingDirectory $wd -Verb RunAs } catch { exit 1 }"
-    if errorlevel 1 (
-        echo [ERROR] UAC elevation prompt was cancelled or failed.
-        pause
-        exit /b 1
-    )
-    exit /b 0
+    echo [ABORTED] Elevation declined or timed out. Right-click the script and select
+    echo           "Run as administrator" when ready.
+    pause
+    exit /b 1
 )
-
-if not defined WT_SESSION (
-    where wt.exe >nul 2>&1
-    if not errorlevel 1 (
-        echo [INFO] Windows Terminal is installed on this device.
-        choice /C YN /T 20 /D N /N /M "Switch to Windows Terminal for this audit? [Y/N] (20s, default No): "
-        if not errorlevel 2 (
-            "%PS_EXE%" -NoProfile -ExecutionPolicy Bypass -Command "Set-StrictMode -Version 2.0; try { $q = [char]34; $cmd = Join-Path $env:SYS_DIR 'cmd.exe'; $wd = Split-Path -Parent $env:SCRIPT_PATH; $wdWt = if ($wd.EndsWith('\')) { $wd + '.' } else { $wd }; $wtPath = $env:SCRIPT_PATH.Replace(';', '\;'); $arg = '-d ' + $q + $wdWt + $q + ' ' + $q + $cmd + $q + ' /d /c ' + $q + $q + $wtPath + $q + $q; Start-Process -FilePath 'wt.exe' -ArgumentList $arg } catch { exit 1 }"
-            if not errorlevel 1 exit /b 0
-        )
-        echo.
-    )
+"%PS_EXE%" -NoProfile -ExecutionPolicy Bypass -Command "Set-StrictMode -Version 2.0; try { $q = [char]34; $cmd = Join-Path ([Environment]::SystemDirectory) 'cmd.exe'; $wd = [System.IO.Path]::GetDirectoryName($env:SCRIPT_PATH); $arg = '/d /c call ' + $q + $env:SCRIPT_PATH + $q; Start-Process -FilePath $cmd -ArgumentList $arg -WorkingDirectory $wd -Verb RunAs } catch { exit 1 }"
+if errorlevel 1 (
+    echo [ERROR] UAC elevation prompt was cancelled or failed.
+    pause
+    exit /b 1
 )
+exit /b 0
 
+:ADMIN_OK
+if defined WT_SESSION goto LAUNCH_PAYLOAD
+if defined SB_WT_LAUNCHED goto LAUNCH_PAYLOAD
+
+set "WT_EXE="
+if exist "%LOCALAPPDATA%\Microsoft\WindowsApps\wt.exe" set "WT_EXE=%LOCALAPPDATA%\Microsoft\WindowsApps\wt.exe"
+if not defined WT_EXE if exist "%ProgramFiles%\Windows Terminal\wt.exe" set "WT_EXE=%ProgramFiles%\Windows Terminal\wt.exe"
+if not defined WT_EXE (
+    for /f "delims=" %%I in ('"%SYS_DIR%\where.exe" wt.exe 2^>nul') do if not defined WT_EXE set "WT_EXE=%%I"
+)
+if not defined WT_EXE goto LAUNCH_PAYLOAD
+
+set "SB_WT_LAUNCHED=1"
+"%PS_EXE%" -NoProfile -ExecutionPolicy Bypass -Command "Set-StrictMode -Version 2.0; try { $q = [char]34; $cmd = Join-Path ([Environment]::SystemDirectory) 'cmd.exe'; $wd = [System.IO.Path]::GetDirectoryName($env:SCRIPT_PATH); $wdWt = $wd; if ($wdWt.EndsWith('\')) { $wdWt = $wdWt + '.' }; $wdWt = $wdWt.Replace(';', '\;'); $wtPath = $env:SCRIPT_PATH.Replace(';', '\;'); $arg = '-w new new-tab --title ' + $q + $env:WT_TITLE + $q + ' -d ' + $q + $wdWt + $q + ' -- ' + $q + $cmd + $q + ' /d /c call ' + $q + $wtPath + $q; Start-Process -FilePath $env:WT_EXE -ArgumentList $arg } catch { exit 1 }"
+if not errorlevel 1 exit /b 0
+echo [INFO] Unable to launch Windows Terminal; continuing in current console host.
+
+:LAUNCH_PAYLOAD
+title %WT_TITLE%
 :: Execute embedded Windows PowerShell 5.1 payload directly in memory (zero temp files)
 "%PS_EXE%" -NoProfile -ExecutionPolicy Bypass -Command "$raw = [System.IO.File]::ReadAllText($env:SCRIPT_PATH); $m = '::___' + 'PS_BEGIN___'; $i = $raw.IndexOf($m); if ($i -lt 0) { exit 99 }; & ([scriptblock]::Create($raw.Substring($i + $m.Length)))"
 set "AUDIT_EXIT=%ERRORLEVEL%"
-echo.
-pause
+if "%AUDIT_EXIT%"=="99" (
+    echo [ERROR] Embedded PowerShell payload marker not found.
+    pause
+)
 exit /b %AUDIT_EXIT%
 
 ::___PS_BEGIN___
 Set-StrictMode -Version 2.0
 $ErrorActionPreference = 'Stop'
+$VerbosePreference = 'SilentlyContinue'
+$global:ProgressPreference = 'SilentlyContinue'
 
 # ============================================================================
 #  SESSION-ONLY CONSOLE SAFETY (ZERO REGISTRY / POWER-PLAN MODIFICATIONS)
 # ============================================================================
-if (-not ('SBCheckNative.ConsoleGuard' -as [type])) {
+if (-not ('SBCheck25H2Native.ConsoleGuard' -as [type])) {
     $consoleGuardCs = @'
 using System;
 using System.Runtime.InteropServices;
-namespace SBCheckNative {
+namespace SBCheck25H2Native {
     public static class ConsoleGuard {
         private const uint ES_CONTINUOUS          = 0x80000000;
         private const uint ES_SYSTEM_REQUIRED     = 0x00000001;
@@ -115,15 +133,37 @@ namespace SBCheckNative {
 }
 
 $script:IsWindowsTerminal = -not [string]::IsNullOrEmpty($env:WT_SESSION)
+$script:ExitCode = 0
+
 function Set-TerminalProgress {
     param(
         [int]$State,
         [int]$Percent = 0
     )
-    if ($script:IsWindowsTerminal) {
-        try {
-            [Console]::Write(([char]27) + ']9;4;' + $State + ';' + $Percent + ([char]7))
-        } catch { }
+    if (-not $script:IsWindowsTerminal) { return }
+    try {
+        [Console]::Write(([char]27) + ']9;4;' + $State + ';' + $Percent + ([char]7))
+    } catch { }
+}
+
+function Wait-ExitConfirmation {
+    try {
+        if ([Console]::IsInputRedirected) { return }
+    } catch { return }
+
+    Write-Host ''
+    Write-Host '----------------------------------------------------------------------------' -ForegroundColor DarkGray
+    Write-Host 'Press ENTER (or ESC) to close this window...' -ForegroundColor White -NoNewline
+    try {
+        Start-Sleep -Milliseconds 250
+        while ([Console]::KeyAvailable) { [void][Console]::ReadKey($true) }
+        while ($true) {
+            $key = [Console]::ReadKey($true)
+            if ($key.Key -eq [ConsoleKey]::Enter -or $key.Key -eq [ConsoleKey]::Escape) { break }
+        }
+        Write-Host ''
+    } catch {
+        try { Read-Host '' | Out-Null } catch { }
     }
 }
 
@@ -133,7 +173,7 @@ function Get-RegValueSafe {
         [string]$Name
     )
     try {
-        $item = Get-ItemProperty -Path $Path -Name $Name -ErrorAction Stop
+        $item = Get-ItemProperty -LiteralPath $Path -Name $Name -ErrorAction Stop
         if ($null -ne $item -and ($item.PSObject.Properties.Name -contains $Name)) {
             return $item.$Name
         }
@@ -144,6 +184,7 @@ function Get-RegValueSafe {
 function ConvertTo-UInt32Safe {
     param($Value)
     if ($null -eq $Value) { return $null }
+    if ($Value -is [uint32]) { return $Value }
     try {
         return [BitConverter]::ToUInt32([BitConverter]::GetBytes([int]$Value), 0)
     } catch {
@@ -168,274 +209,224 @@ function Format-AvailableUpdatesFlags {
     return ($flags -join ', ')
 }
 
-function Get-WindowsOsInfo {
+function Get-SecureBootErrorDescription {
+    param([string]$HexCode)
+    switch ($HexCode) {
+        '0x80070002' { return 'FILE NOT FOUND: Required payload missing from C:\Windows\System32\SecureBootUpdates. Install latest Cumulative Update.' }
+        '0x80070005' { return 'ACCESS DENIED: Firmware or Endpoint Security Tamper Protection blocked NVRAM/registry write access.' }
+        '0x80070013' { return 'WRITE PROTECTED: UEFI NVRAM variable storage is locked or read-only in firmware settings.' }
+        '0x80070057' { return 'INVALID PARAMETER: UEFI firmware rejected the signed update payload. Update OEM BIOS/UEFI firmware first.' }
+        '0x80070490' { return 'ELEMENT NOT FOUND: Required KEK or baseline Secure Boot variable is missing from firmware.' }
+        '0x800705B4' { return 'TIMEOUT: UEFI firmware servicing call timed out before completing.' }
+        '0xC0000022' { return 'STATUS_ACCESS_DENIED: Kernel/UEFI driver refused SetFirmwareEnvironmentVariable. Check BIOS lock or Tamper Protection.' }
+        '0xC00000BB' { return 'STATUS_NOT_SUPPORTED: UEFI firmware does not support runtime Secure Boot variable updates via OS.' }
+        '0xC000000D' { return 'STATUS_INVALID_PARAMETER: Firmware rejected the signature format. Install latest OEM BIOS/UEFI firmware first.' }
+        '0x800F081F' { return 'CBS_E_SOURCE_MISSING: Windows servicing payload files for 2023 CA are missing from WinSxS. Install latest Cumulative Update.' }
+        default      { return 'UNMAPPED ERROR: Check Event Viewer -> System (Source: Microsoft-Windows-TPM-WMI, Event IDs 1032, 1795, 1796, 1801-1803).' }
+    }
+}
+
+function Get-Windows11OsInfo {
     $cv = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion'
     $productName = [string](Get-RegValueSafe -Path $cv -Name 'ProductName')
-    $editionId   = [string](Get-RegValueSafe -Path $cv -Name 'EditionID')
     $displayVer  = [string](Get-RegValueSafe -Path $cv -Name 'DisplayVersion')
-    $releaseId   = [string](Get-RegValueSafe -Path $cv -Name 'ReleaseId')
     $buildStr    = [string](Get-RegValueSafe -Path $cv -Name 'CurrentBuildNumber')
     $ubr         = Get-RegValueSafe -Path $cv -Name 'UBR'
-    $buildNum    = 0
+
+    $buildNum = 0
     [void][int]::TryParse($buildStr, [ref]$buildNum)
     if ($buildNum -le 0) {
         try { $buildNum = [int][System.Environment]::OSVersion.Version.Build } catch { $buildNum = 0 }
     }
-    $verLabel = if (-not [string]::IsNullOrEmpty($displayVer)) {
-        $displayVer
-    } elseif (-not [string]::IsNullOrEmpty($releaseId)) {
-        $releaseId
-    } elseif ($buildNum -eq 10240) {
-        '1507'
-    } else {
-        'Unknown'
-    }
-    $osFamily = if ($buildNum -ge 22000) { 'Windows 11' } elseif ($buildNum -ge 10240) { 'Windows 10' } else { 'Windows (Legacy)' }
     if ($buildNum -ge 22000 -and $productName -match '^Windows 10\b') {
         $productName = $productName -replace '^Windows 10\b', 'Windows 11'
     }
-    if ([string]::IsNullOrEmpty($productName)) { $productName = $osFamily }
-    $arch      = if ($env:PROCESSOR_ARCHITECTURE) { $env:PROCESSOR_ARCHITECTURE } else { 'Unknown' }
-    $fullBuild = if ($null -ne $ubr) { "$buildNum.$ubr" } else { "$buildNum" }
+    if ([string]::IsNullOrEmpty($productName)) {
+        $productName = if ($buildNum -ge 22000) { 'Windows 11' } else { 'Windows 10' }
+    }
+
     return New-Object PSObject -Property @{
-        OsFamily    = $osFamily
         ProductName = $productName
-        EditionId   = $editionId
-        Version     = $verLabel
+        Version     = if (-not [string]::IsNullOrEmpty($displayVer)) { $displayVer } else { "Build $buildNum" }
         BuildNumber = $buildNum
-        FullBuild   = $fullBuild
-        Arch        = $arch
-        IsWin11     = ($buildNum -ge 22000)
-        IsWin10     = ($buildNum -ge 10240 -and $buildNum -lt 22000)
+        FullBuild   = if ($null -ne $ubr) { "$buildNum.$ubr" } else { "$buildNum" }
+        Arch        = if ($env:PROCESSOR_ARCHITECTURE) { $env:PROCESSOR_ARCHITECTURE } else { 'Unknown' }
     }
 }
 
-function Get-SecureBootStateSafe {
-    # Layer 1: Official SecureBoot PowerShell cmdlet
-    try {
-        $enabled = Confirm-SecureBootUEFI
-        return New-Object PSObject -Property @{ Supported = $true; Enabled = [bool]$enabled; Source = 'Confirm-SecureBootUEFI' }
-    } catch { }
-
-    # Layer 2: Kernel SecureBoot\State & PEFirmwareType registry fallback (all Windows 10/11 builds)
-    $sbRegVal = Get-RegValueSafe -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\SecureBoot\State' -Name 'UEFISecureBootEnabled'
-    if ($null -ne $sbRegVal) {
-        return New-Object PSObject -Property @{ Supported = $true; Enabled = ([int]$sbRegVal -eq 1); Source = 'RegistryFallback' }
+function New-BitLockerResult {
+    param(
+        [bool]$Active,
+        [string]$State,
+        [string]$Detail,
+        $HasRecoveryPassword,
+        [string]$Source
+    )
+    return New-Object PSObject -Property @{
+        Active              = $Active
+        State               = $State
+        Detail              = $Detail
+        HasRecoveryPassword = $HasRecoveryPassword
+        Source              = $Source
     }
-    $peFw = Get-RegValueSafe -Path 'HKLM:\SYSTEM\CurrentControlSet\Control' -Name 'PEFirmwareType'
-    if ($null -ne $peFw -and [int]$peFw -eq 2) {
-        return New-Object PSObject -Property @{ Supported = $true; Enabled = $false; Source = 'PEFirmwareTypeFallback' }
-    }
-    return New-Object PSObject -Property @{ Supported = $false; Enabled = $false; Source = 'UnsupportedOrLegacyBIOS' }
 }
 
-function Get-SecureBootTaskSafe {
-    # Layer 1: ScheduledTasks PowerShell module
-    try {
-        $t = Get-ScheduledTask -TaskPath '\Microsoft\Windows\PI\' -TaskName 'Secure-Boot-Update' -ErrorAction Stop
-        if ($null -ne $t) {
-            $st = [string]$t.State
-            return New-Object PSObject -Property @{ Exists = $true; Disabled = ($st -eq 'Disabled'); State = $st; Source = 'ScheduledTasks' }
-        }
-    } catch { }
-
-    # Layer 2: Native schtasks.exe CLI fallback (older/minimal Windows 10 builds)
-    try {
-        $schExe = Join-Path $env:SYS_DIR 'schtasks.exe'
-        if (Test-Path $schExe) {
-            $out = (& $schExe /query /tn '\Microsoft\Windows\PI\Secure-Boot-Update' /fo LIST 2>&1 | Out-String)
-            if ($LASTEXITCODE -eq 0) {
-                $isDis = ($out -match '(?im)^\s*(Status|Scheduled Task State)\s*:\s*Disabled\b')
-                $st = if ($isDis) { 'Disabled (schtasks)' } else { 'Present (schtasks)' }
-                return New-Object PSObject -Property @{ Exists = $true; Disabled = $isDis; State = $st; Source = 'schtasks' }
-            }
-        }
-    } catch { }
-
-    return New-Object PSObject -Property @{ Exists = $false; Disabled = $false; State = 'NotFound'; Source = 'None' }
-}
-
-function Get-BitLockerStatusSafe {
+function Get-BitLockerStatusFromModule {
     param([string]$Drive)
-    $state = 'Unknown'
-    $active = $false
-    $detail = 'Unable to query encryption state'
-    $hasRecovery = $null
-    $source = 'None'
-
-    # 1. Official BitLocker PowerShell module (Pro/Enterprise/Education/LTSC)
     try {
-        Import-Module BitLocker -ErrorAction Stop
+        Import-Module BitLocker -DisableNameChecking -Verbose:$false -WarningAction SilentlyContinue -ErrorAction Stop
         $vol = Get-BitLockerVolume -MountPoint $Drive -ErrorAction Stop
-        if ($null -ne $vol) {
-            $source = 'BitLockerModule'
-            $protStr = [string]$vol.ProtectionStatus
-            $active = ($protStr -eq 'On' -or $protStr -eq '1')
-            $state = if ($active) { 'On' } else { 'OffOrSuspended' }
-            $detail = ([string]$vol.VolumeStatus) + ' / Protection: ' + $protStr
-            $kps = @($vol.KeyProtector)
-            $hasRecovery = (@($kps | Where-Object { $null -ne $_ -and ([string]$_.KeyProtectorType) -eq 'RecoveryPassword' }).Count -gt 0)
-            return New-Object PSObject -Property @{
-                Active              = $active
-                State               = $state
-                Detail              = $detail
-                HasRecoveryPassword = $hasRecovery
-                Source              = $source
-            }
-        }
-    } catch { }
+        if ($null -eq $vol) { return $null }
 
-    # 2. Locale-independent CIM Win32_EncryptableVolume (supports Home Device Encryption & all locales)
+        $protStr = [string]$vol.ProtectionStatus
+        $active  = ($protStr -eq 'On' -or $protStr -eq '1')
+        $state   = if ($active) { 'On' } else { 'OffOrSuspended' }
+        $detail  = ([string]$vol.VolumeStatus) + ' / Protection: ' + $protStr
+        $hasRec  = $null
+        if ($vol.PSObject.Properties.Name -contains 'KeyProtector') {
+            $kps = @($vol.KeyProtector)
+            $hasRec = (@($kps | Where-Object { $null -ne $_ -and ($_.PSObject.Properties.Name -contains 'KeyProtectorType') -and ([string]$_.KeyProtectorType) -eq 'RecoveryPassword' }).Count -gt 0)
+        }
+        return (New-BitLockerResult -Active $active -State $state -Detail $detail -HasRecoveryPassword $hasRec -Source 'BitLockerModule')
+    } catch {
+        return $null
+    }
+}
+
+function Get-BitLockerStatusFromCim {
+    param([string]$Drive)
     try {
         $filter = "DriveLetter='" + $Drive.Replace("'", "''") + "'"
         $encVol = @(Get-CimInstance -Namespace 'root\CIMV2\Security\MicrosoftVolumeEncryption' -ClassName 'Win32_EncryptableVolume' -Filter $filter -ErrorAction Stop) | Select-Object -First 1
-        if ($null -ne $encVol) {
-            $source = 'Win32_EncryptableVolume'
-            $psCode = [int]$encVol.ProtectionStatus
-            $csCode = [int]$encVol.ConversionStatus
-            $csText = switch ($csCode) {
-                0 { 'FullyDecrypted' }
-                1 { 'FullyEncrypted' }
-                2 { 'EncryptionInProgress' }
-                3 { 'DecryptionInProgress' }
-                4 { 'EncryptionPaused' }
-                5 { 'DecryptionPaused' }
-                default { "ConversionStatus=$csCode" }
+        if ($null -eq $encVol) { return $null }
+
+        $psCode = 2
+        try {
+            $psRes = Invoke-CimMethod -InputObject $encVol -MethodName 'GetProtectionStatus' -ErrorAction Stop
+            if ($null -ne $psRes -and ($psRes.PSObject.Properties.Name -contains 'ReturnValue') -and $psRes.ReturnValue -eq 0 -and ($psRes.PSObject.Properties.Name -contains 'ProtectionStatus')) {
+                $psCode = [int]$psRes.ProtectionStatus
             }
-            if ($psCode -eq 1) {
-                $active = $true
-                $state = 'On'
-                $detail = "$csText / Protection: On ($source)"
-            } elseif ($psCode -eq 0) {
-                $active = $false
-                $state = 'OffOrSuspended'
-                $detail = "$csText / Protection: Off or Suspended ($source)"
-            } else {
-                $active = $false
-                $state = 'Unknown'
-                $detail = "$csText / Protection: Unknown ($source)"
-            }
-            try {
-                $kpRes = Invoke-CimMethod -InputObject $encVol -MethodName 'GetKeyProtectors' -Arguments @{ KeyProtectorType = [uint32]3 } -ErrorAction Stop
-                if ($null -ne $kpRes -and ($kpRes.PSObject.Properties.Name -contains 'VolumeKeyProtectorID')) {
-                    $ids = @($kpRes.VolumeKeyProtectorID | Where-Object { -not [string]::IsNullOrEmpty($_) })
-                    $hasRecovery = ($ids.Count -gt 0)
-                }
-            } catch { }
-            return New-Object PSObject -Property @{
-                Active              = $active
-                State               = $state
-                Detail              = $detail
-                HasRecoveryPassword = $hasRecovery
-                Source              = $source
+        } catch {
+            if ($encVol.PSObject.Properties.Name -contains 'ProtectionStatus') {
+                $psCode = [int]$encVol.ProtectionStatus
             }
         }
-    } catch { }
 
-    # 3. Fallback: manage-bde.exe (English output check; preserves Unknown on non-English locales)
-    try {
-        $bdeExe = Join-Path $env:SYS_DIR 'manage-bde.exe'
-        if (Test-Path $bdeExe) {
-            $bde = (& $bdeExe -status $Drive 2>&1 | Out-String)
-            $source = 'manage-bde'
-            if ($bde -match 'Protection On') {
-                $active = $true
-                $state = 'On'
-                $detail = 'Protection On (manage-bde)'
-            } elseif ($bde -match 'Protection Off') {
-                $active = $false
-                $state = 'OffOrSuspended'
-                $detail = 'Protection Off/Suspended (manage-bde)'
-            } else {
-                $state = 'Unknown'
-                $detail = 'Unrecognized manage-bde output (localized or restricted)'
+        $csCode = -1
+        try {
+            $csRes = Invoke-CimMethod -InputObject $encVol -MethodName 'GetConversionStatus' -ErrorAction Stop
+            if ($null -ne $csRes -and ($csRes.PSObject.Properties.Name -contains 'ReturnValue') -and $csRes.ReturnValue -eq 0 -and ($csRes.PSObject.Properties.Name -contains 'ConversionStatus')) {
+                $csCode = [int]$csRes.ConversionStatus
             }
-        }
-    } catch { }
+        } catch { }
 
-    return New-Object PSObject -Property @{
-        Active              = $active
-        State               = $state
-        Detail              = $detail
-        HasRecoveryPassword = $hasRecovery
-        Source              = $source
+        $csText = switch ($csCode) {
+            0 { 'FullyDecrypted' }
+            1 { 'FullyEncrypted' }
+            2 { 'EncryptionInProgress' }
+            3 { 'DecryptionInProgress' }
+            4 { 'EncryptionPaused' }
+            5 { 'DecryptionPaused' }
+            default { 'VolumeStateUnknown' }
+        }
+
+        $hasRec = $null
+        try {
+            $kpRes = Invoke-CimMethod -InputObject $encVol -MethodName 'GetKeyProtectors' -Arguments @{ KeyProtectorType = [uint32]3 } -ErrorAction Stop
+            if ($null -ne $kpRes -and ($kpRes.PSObject.Properties.Name -contains 'ReturnValue') -and $kpRes.ReturnValue -eq 0 -and ($kpRes.PSObject.Properties.Name -contains 'VolumeKeyProtectorID')) {
+                $ids = @($kpRes.VolumeKeyProtectorID | Where-Object { -not [string]::IsNullOrEmpty($_) })
+                $hasRec = ($ids.Count -gt 0)
+            }
+        } catch { }
+
+        if ($psCode -eq 1) {
+            return (New-BitLockerResult -Active $true -State 'On' -Detail "$csText / Protection: On (Win32_EncryptableVolume)" -HasRecoveryPassword $hasRec -Source 'Win32_EncryptableVolume')
+        }
+        if ($psCode -eq 0) {
+            return (New-BitLockerResult -Active $false -State 'OffOrSuspended' -Detail "$csText / Protection: Off or Suspended (Win32_EncryptableVolume)" -HasRecoveryPassword $hasRec -Source 'Win32_EncryptableVolume')
+        }
+        return (New-BitLockerResult -Active $false -State 'Unknown' -Detail "$csText / Protection: Unknown (Win32_EncryptableVolume)" -HasRecoveryPassword $hasRec -Source 'Win32_EncryptableVolume')
+    } catch {
+        return $null
     }
 }
 
-$sleepGuarded = $false
-$quickEditGuarded = $false
-[uint32]$origConsoleMode = 0
-$script:ExitCode = 0
+function Get-BitLockerStatusModern {
+    param([string]$Drive)
+    $res = Get-BitLockerStatusFromModule -Drive $Drive
+    if ($null -ne $res) { return $res }
 
-function Invoke-SecureBootAudit {
-    $os = Get-WindowsOsInfo
-    $hostNameLabel = if ($script:IsWindowsTerminal) { 'Windows Terminal' } else { 'Windows Console Host' }
+    $res = Get-BitLockerStatusFromCim -Drive $Drive
+    if ($null -ne $res) { return $res }
 
-    Write-Host '============================================================================' -ForegroundColor Cyan
-    Write-Host ' Windows 10 & 11 UEFI Secure Boot 2023 Readiness Audit (Read-Only) v2.0.0' -ForegroundColor Cyan
-    Write-Host '============================================================================' -ForegroundColor Cyan
-    Write-Host ('  OS / Build  : ' + $os.ProductName + ' ' + $os.Version + ' (Build ' + $os.FullBuild + ', ' + $os.Arch + ')') -ForegroundColor Gray
-    Write-Host ('  Console Host: ' + $hostNameLabel + ' | Sleep Guard: ' + $(if ($sleepGuarded) {'Active'} else {'Unavailable'}) + ' | QuickEdit Anti-Pause: ' + $(if ($quickEditGuarded) {'Active'} else {'Unavailable'})) -ForegroundColor DarkGray
-    Write-Host ''
+    return (New-BitLockerResult -Active $false -State 'Unknown' -Detail 'Unable to query encryption state' -HasRecoveryPassword $null -Source 'None')
+}
 
-    Import-Module SecureBoot -ErrorAction SilentlyContinue
-    $actionItems = New-Object System.Collections.Generic.List[string]
-    $advisories  = New-Object System.Collections.Generic.List[string]
-    $blockerFound = $false
-
-    # ------------------------------------------------------------------------
-    # [1/8] UEFI BOOT MODE & SECURE BOOT STATE
-    # ------------------------------------------------------------------------
-    Set-TerminalProgress -State 1 -Percent 15
-    $sbInfo = Get-SecureBootStateSafe
-    if (-not $sbInfo.Supported) {
-        Write-Host '[1/8] Secure Boot State   : UNSUPPORTED / LEGACY BIOS MODE' -ForegroundColor Red
-        Write-Host ''
-        Write-Host '============================================================================' -ForegroundColor Red
-        Write-Host ' DEPLOYMENT BLOCKER: LEGACY BIOS / CSM MODE DETECTED' -ForegroundColor Red
-        Write-Host '============================================================================' -ForegroundColor Red
-        Write-Host 'REQUIRED REMEDIATION STEPS:' -ForegroundColor Yellow
-        Write-Host '  1. Reboot into UEFI/BIOS Setup.' -ForegroundColor White
-        Write-Host '  2. Disable Legacy Support / CSM and set Boot Mode to UEFI Native.' -ForegroundColor White
-        Write-Host '  3. Enable Secure Boot, save changes, and reboot.' -ForegroundColor White
-        Write-Host '  4. If OS disk is MBR, convert with mbr2gpt /convert /allowFullOS or re-image.' -ForegroundColor Gray
-        Set-TerminalProgress -State 2 -Percent 100
-        $script:ExitCode = 1
-        return
+function Get-WinCsSecureBootStatus {
+    $winCsExe = Join-Path ([Environment]::SystemDirectory) 'WinCsFlags.exe'
+    if (-not (Test-Path -LiteralPath $winCsExe)) {
+        return New-Object PSObject -Property @{ Available = $false; Summary = 'Not Present' }
     }
-    if ($sbInfo.Enabled) {
-        $srcSuffix = if ($sbInfo.Source -ne 'Confirm-SecureBootUEFI') { " ($($sbInfo.Source))" } else { '' }
-        Write-Host ('[1/8] Secure Boot State   : ENABLED (UEFI Native)' + $srcSuffix) -ForegroundColor Green
-    } else {
-        Write-Host '[1/8] Secure Boot State   : DISABLED IN UEFI FIRMWARE' -ForegroundColor Red
-        $blockerFound = $true
-        $actionItems.Add('ENABLE SECURE BOOT: Reboot into UEFI/BIOS Setup -> Security/Boot -> set Secure Boot to Enabled -> Save & Exit.')
-    }
-
-    # ------------------------------------------------------------------------
-    # [2/8] UEFI FIRMWARE MODE (SetupMode)
-    # ------------------------------------------------------------------------
-    Set-TerminalProgress -State 1 -Percent 25
     try {
-        $setupModeVar = Get-SecureBootUEFI -Name SetupMode -ErrorAction Stop
-        $setupMode = $setupModeVar.Bytes[0]
-        if ($setupMode -eq 0) {
-            Write-Host '[2/8] UEFI Firmware Mode  : User/Deployed Mode (SetupMode = 0 - Ready)' -ForegroundColor Green
-        } else {
-            Write-Host '[2/8] UEFI Firmware Mode  : Setup Mode (SetupMode = 1 - Keys Unprovisioned)' -ForegroundColor Red
-            $blockerFound = $true
-            $actionItems.Add('RESTORE FACTORY SECURE BOOT KEYS: Firmware is in SetupMode (1). Enter UEFI/BIOS -> Secure Boot -> Restore Factory Keys / Install Default Keys -> Save & Reboot.')
+        $raw   = (& $winCsExe /query --key F33E0C8E002 2>&1 | Out-String)
+        $clean = ($raw -replace '\r?\n', ' ' -replace '\s+', ' ').Trim()
+        if ($LASTEXITCODE -eq 0 -and -not [string]::IsNullOrEmpty($clean)) {
+            if ($clean.Length -gt 96) { $clean = $clean.Substring(0, 93) + '...' }
+            return New-Object PSObject -Property @{ Available = $true; Summary = "Present ($clean)" }
         }
+        return New-Object PSObject -Property @{ Available = $true; Summary = 'Present (F33E0C8E002 not configured)' }
     } catch {
-        Write-Host '[2/8] UEFI Firmware Mode  : Unable to query SetupMode variable' -ForegroundColor Yellow
+        return New-Object PSObject -Property @{ Available = $true; Summary = 'Present (query unavailable)' }
+    }
+}
+
+function Get-UefiCertInventory {
+    $inv = New-Object PSObject -Property @{
+        DbError       = $null
+        Has2011       = $false
+        Has2023       = $false
+        Has3p2011     = $false
+        Has3p2023     = $false
+        HasOptRom2023 = $false
+        KekQueried    = $false
+        Kek2011       = $false
+        Kek2023       = $false
+        Needs3p2023   = $false
     }
 
-    # ------------------------------------------------------------------------
-    # [3/8] TPM HARDWARE & SPECIFICATION VERSION (TPM 1.2 vs TPM 2.0)
-    # ------------------------------------------------------------------------
-    Set-TerminalProgress -State 1 -Percent 35
+    try {
+        $dbVar = Get-SecureBootUEFI -Name db -ErrorAction Stop
+        if ($null -eq $dbVar -or $null -eq $dbVar.Bytes -or $dbVar.Bytes.Length -eq 0) {
+            throw 'UEFI db variable returned empty data'
+        }
+        $dbText = [System.Text.Encoding]::ASCII.GetString($dbVar.Bytes) + ' ' + [System.Text.Encoding]::Unicode.GetString($dbVar.Bytes)
+        $inv.Has2011       = ($dbText -match 'Microsoft Windows Production PCA 2011')
+        $inv.Has2023       = ($dbText -match 'Windows UEFI CA 2023')
+        $inv.Has3p2011     = ($dbText -match 'Microsoft Corporation UEFI CA 2011')
+        $inv.Has3p2023     = ($dbText -match 'Microsoft UEFI CA 2023')
+        $inv.HasOptRom2023 = ($dbText -match 'Microsoft Option ROM UEFI CA 2023')
+        $inv.Needs3p2023   = ($inv.Has3p2011 -and (-not $inv.Has3p2023 -or -not $inv.HasOptRom2023))
+    } catch {
+        $inv.DbError = $_.Exception.Message
+        return $inv
+    }
+
+    try {
+        $kekVar = Get-SecureBootUEFI -Name KEK -ErrorAction Stop
+        if ($null -ne $kekVar -and $null -ne $kekVar.Bytes -and $kekVar.Bytes.Length -gt 0) {
+            $kekText = [System.Text.Encoding]::ASCII.GetString($kekVar.Bytes) + ' ' + [System.Text.Encoding]::Unicode.GetString($kekVar.Bytes)
+            $inv.KekQueried = $true
+            $inv.Kek2011    = ($kekText -match 'Microsoft Corporation KEK CA 2011')
+            $inv.Kek2023    = ($kekText -match 'Microsoft Corporation KEK 2K CA 2023')
+        }
+    } catch { }
+
+    return $inv
+}
+
+function Show-TpmReadiness {
+    param([System.Collections.Generic.List[string]]$Advisories)
     $tpmSpec = $null
-    $win32Tpm = $null
     try {
         $win32Tpm = @(Get-CimInstance -Namespace 'root\cimv2\Security\MicrosoftTpm' -ClassName 'Win32_Tpm' -ErrorAction Stop) | Select-Object -First 1
         if ($null -ne $win32Tpm -and ($win32Tpm.PSObject.Properties.Name -contains 'SpecVersion') -and -not [string]::IsNullOrEmpty($win32Tpm.SpecVersion)) {
@@ -443,118 +434,71 @@ function Invoke-SecureBootAudit {
         }
     } catch { }
 
-    $tpmQueried = $false
-    $tpmPresent = $false
-    $tpmReady   = $false
     try {
         $tpm = Get-Tpm -ErrorAction Stop
-        $tpmPresent = [bool]$tpm.TpmPresent
-        $tpmReady   = [bool]$tpm.TpmReady
-        $tpmQueried = $true
     } catch {
-        # Fallback: Win32_Tpm CIM properties when Get-Tpm module is absent/unavailable
-        if ($null -ne $win32Tpm) {
-            $tpmQueried = $true
-            $tpmPresent = $true
-            $en = ($win32Tpm.PSObject.Properties.Name -contains 'IsEnabled_InitialValue') -and [bool]$win32Tpm.IsEnabled_InitialValue
-            $ac = ($win32Tpm.PSObject.Properties.Name -contains 'IsActivated_InitialValue') -and [bool]$win32Tpm.IsActivated_InitialValue
-            $tpmReady = ($en -and $ac)
-        }
-    }
-
-    if ($tpmQueried) {
-        $specLabel = if ($tpmSpec) { "TPM $tpmSpec" } else { 'TPM (Spec Unknown)' }
-        if ($tpmPresent -and $tpmReady) {
-            if ($tpmSpec -and $tpmSpec -notmatch '^2\.') {
-                Write-Host ("[3/8] TPM Readiness       : PRESENT & READY ($specLabel - Windows 10 compatible; TPM 2.0 required for Windows 11)") -ForegroundColor Yellow
-                $advisories.Add("TPM $tpmSpec detected. UEFI Secure Boot 2023 CA updates work on Windows 10, but Windows 11 requires TPM 2.0.")
-            } else {
-                Write-Host ("[3/8] TPM Readiness       : PRESENT & READY ($specLabel)") -ForegroundColor Green
-            }
-        } elseif ($tpmPresent -and -not $tpmReady) {
-            Write-Host ("[3/8] TPM Readiness       : PRESENT BUT NOT INITIALIZED ($specLabel, TpmReady = False)") -ForegroundColor Yellow
-            $advisories.Add('TPM is present but not initialized. Run Initialize-Tpm in elevated PowerShell or enable/clear TPM in UEFI/BIOS if required for BitLocker or Windows 11.')
-        } else {
-            Write-Host '[3/8] TPM Readiness       : NOT DETECTED OR DISABLED IN BIOS' -ForegroundColor Yellow
-            if ($os.IsWin11) {
-                $advisories.Add('TPM 2.0 is not detected on this Windows 11 device. Enable TPM 2.0 in UEFI/BIOS for BitLocker PCR[7] and full platform compliance.')
-            } else {
-                $advisories.Add('No TPM detected (advisory only on Windows 10; UEFI Secure Boot 2023 CA updates can still proceed without TPM).')
-            }
-        }
-    } else {
         Write-Host '[3/8] TPM Readiness       : Unable to query TPM status' -ForegroundColor Yellow
-    }
-
-    # ------------------------------------------------------------------------
-    # [4/8] ENROLLED UEFI DB CERTIFICATES (OS BOOT & 3RD-PARTY / OPTION ROM)
-    # ------------------------------------------------------------------------
-    Set-TerminalProgress -State 1 -Percent 48
-    $has2011 = $false
-    $has2023 = $false
-    $has3p2011 = $false
-    $has3p2023 = $false
-    $hasOptRom2023 = $false
-    try {
-        $dbBytes = (Get-SecureBootUEFI -Name db -ErrorAction Stop).Bytes
-        $dbText  = [System.Text.Encoding]::ASCII.GetString($dbBytes) + ' ' + [System.Text.Encoding]::Unicode.GetString($dbBytes)
-        $has2011       = $dbText -match 'Microsoft Windows Production PCA 2011'
-        $has2023       = $dbText -match 'Windows UEFI CA 2023'
-        $has3p2011     = $dbText -match 'Microsoft Corporation UEFI CA 2011'
-        $has3p2023     = $dbText -match 'Microsoft UEFI CA 2023'
-        $hasOptRom2023 = $dbText -match 'Microsoft Option ROM UEFI CA 2023'
-
-        Write-Host '[4/8] Enrolled UEFI DB Certificates (Boot & Option ROM Trust):'
-        Write-Host ('      - 2011 OS Cert    (Microsoft Windows Production PCA 2011) : ' + $(if ($has2011) {'PRESENT (expires Oct 2026)'} else {'ABSENT'})) -ForegroundColor $(if ($has2011) {'Green'} else {'Gray'})
-        Write-Host ('      - 2023 OS Cert    (Windows UEFI CA 2023)                  : ' + $(if ($has2023) {'PRESENT'} else {'MISSING'})) -ForegroundColor $(if ($has2023) {'Green'} else {'Yellow'})
-        Write-Host ('      - 2011 3P/OptROM  (Microsoft Corporation UEFI CA 2011)    : ' + $(if ($has3p2011) {'PRESENT (expires Jun 2026)'} else {'NOT PRESENT (3P CA optional)'})) -ForegroundColor $(if ($has3p2011) {'Cyan'} else {'DarkGray'})
-        Write-Host ('      - 2023 3P UEFI CA (Microsoft UEFI CA 2023)                : ' + $(if ($has3p2023) {'PRESENT'} else { $(if ($has3p2011) {'MISSING'} else {'N/A (no 2011 3P CA)'}) })) -ForegroundColor $(if ($has3p2023) {'Green'} elseif ($has3p2011) {'Yellow'} else {'DarkGray'})
-        Write-Host ('      - 2023 Option ROM (Microsoft Option ROM UEFI CA 2023)     : ' + $(if ($hasOptRom2023) {'PRESENT'} else { $(if ($has3p2011) {'MISSING'} else {'N/A (no 2011 3P CA)'}) })) -ForegroundColor $(if ($hasOptRom2023) {'Green'} elseif ($has3p2011) {'Yellow'} else {'DarkGray'})
-    } catch {
-        Write-Host ('[4/8] Enrolled UEFI DB Certificates: ERROR reading db (' + $_.Exception.Message + ')') -ForegroundColor Red
-        Set-TerminalProgress -State 2 -Percent 100
-        $script:ExitCode = 3
         return
     }
 
-    # ------------------------------------------------------------------------
-    # [5/8] ENROLLED UEFI KEK CERTIFICATES (UPDATE AUTHORITY)
-    # ------------------------------------------------------------------------
-    Set-TerminalProgress -State 1 -Percent 60
-    $kek2011 = $false
-    $kek2023 = $false
-    try {
-        $kekBytes = (Get-SecureBootUEFI -Name KEK -ErrorAction Stop).Bytes
-        $kekText  = [System.Text.Encoding]::ASCII.GetString($kekBytes) + ' ' + [System.Text.Encoding]::Unicode.GetString($kekBytes)
-        $kek2011  = $kekText -match 'Microsoft Corporation KEK CA 2011'
-        $kek2023  = $kekText -match 'Microsoft Corporation KEK 2K CA 2023'
-        Write-Host '[5/8] Enrolled UEFI KEK Certificates (Update Authority):'
-        Write-Host ('      - 2011 KEK        (Microsoft Corporation KEK CA 2011)     : ' + $(if ($kek2011) {'PRESENT (expires Jun 2026)'} else {'ABSENT'})) -ForegroundColor $(if ($kek2011) {'Green'} else {'Gray'})
-        Write-Host ('      - 2023 KEK        (Microsoft Corporation KEK 2K CA 2023)  : ' + $(if ($kek2023) {'PRESENT'} else {'MISSING'})) -ForegroundColor $(if ($kek2023) {'Green'} else {'Yellow'})
-    } catch {
-        Write-Host '[5/8] Enrolled UEFI KEK Certificates: Unable to query KEK variable' -ForegroundColor Yellow
+    $specLabel = if ($tpmSpec) { "TPM $tpmSpec" } else { 'TPM (Spec Unknown)' }
+    if ($tpm.TpmPresent -and $tpm.TpmReady) {
+        if ($tpmSpec -and $tpmSpec -notmatch '^2\.') {
+            Write-Host ("[3/8] TPM Readiness       : PRESENT & READY ($specLabel - TPM 2.0 required for Windows 11 compliance)") -ForegroundColor Yellow
+            $Advisories.Add("TPM $tpmSpec detected on Windows 11 25H2+. Enable TPM 2.0 in UEFI/BIOS for full platform compliance.")
+        } else {
+            Write-Host ("[3/8] TPM Readiness       : PRESENT & READY ($specLabel)") -ForegroundColor Green
+        }
+        return
     }
+    if ($tpm.TpmPresent) {
+        Write-Host ("[3/8] TPM Readiness       : PRESENT BUT NOT INITIALIZED ($specLabel, TpmReady = False)") -ForegroundColor Yellow
+        $Advisories.Add('TPM 2.0 is present but not initialized. Run Initialize-Tpm in elevated PowerShell or check UEFI/BIOS TPM settings.')
+        return
+    }
+    Write-Host '[3/8] TPM Readiness       : NOT DETECTED OR DISABLED IN BIOS' -ForegroundColor Yellow
+    $Advisories.Add('TPM 2.0 is not detected. Enable TPM 2.0 in UEFI/BIOS for BitLocker PCR[7] and Windows 11 platform compliance.')
+}
 
-    # ------------------------------------------------------------------------
-    # [6/8] SERVICING STATUS, POLICY, PAYLOADS & TPM-WMI EVENT HISTORY
-    # ------------------------------------------------------------------------
-    Set-TerminalProgress -State 1 -Percent 72
+function Show-CertInventory {
+    param($Certs)
+    Write-Host '[4/8] Enrolled UEFI DB Certificates (Boot & Option ROM Trust):'
+    Write-Host ('      - 2011 OS Cert    (Microsoft Windows Production PCA 2011) : ' + $(if ($Certs.Has2011) {'PRESENT (expires Oct 2026)'} else {'ABSENT'})) -ForegroundColor $(if ($Certs.Has2011) {'Green'} else {'Gray'})
+    Write-Host ('      - 2023 OS Cert    (Windows UEFI CA 2023)                  : ' + $(if ($Certs.Has2023) {'PRESENT'} else {'MISSING'})) -ForegroundColor $(if ($Certs.Has2023) {'Green'} else {'Yellow'})
+    Write-Host ('      - 2011 3P/OptROM  (Microsoft Corporation UEFI CA 2011)    : ' + $(if ($Certs.Has3p2011) {'PRESENT (expires Jun 2026)'} else {'NOT PRESENT (3P CA optional)'})) -ForegroundColor $(if ($Certs.Has3p2011) {'Cyan'} else {'DarkGray'})
+    Write-Host ('      - 2023 3P UEFI CA (Microsoft UEFI CA 2023)                : ' + $(if ($Certs.Has3p2023) {'PRESENT'} elseif ($Certs.Has3p2011) {'MISSING'} else {'N/A (no 2011 3P CA)'})) -ForegroundColor $(if ($Certs.Has3p2023) {'Green'} elseif ($Certs.Has3p2011) {'Yellow'} else {'DarkGray'})
+    Write-Host ('      - 2023 Option ROM (Microsoft Option ROM UEFI CA 2023)     : ' + $(if ($Certs.HasOptRom2023) {'PRESENT'} elseif ($Certs.Has3p2011) {'MISSING'} else {'N/A (no 2011 3P CA)'})) -ForegroundColor $(if ($Certs.HasOptRom2023) {'Green'} elseif ($Certs.Has3p2011) {'Yellow'} else {'DarkGray'})
+
+    Set-TerminalProgress -State 1 -Percent 60
+    if (-not $Certs.KekQueried) {
+        Write-Host '[5/8] Enrolled UEFI KEK Certificates: Unable to query KEK variable' -ForegroundColor Yellow
+        return
+    }
+    Write-Host '[5/8] Enrolled UEFI KEK Certificates (Update Authority):'
+    Write-Host ('      - 2011 KEK        (Microsoft Corporation KEK CA 2011)     : ' + $(if ($Certs.Kek2011) {'PRESENT (expires Jun 2026)'} else {'ABSENT'})) -ForegroundColor $(if ($Certs.Kek2011) {'Green'} else {'Gray'})
+    Write-Host ('      - 2023 KEK        (Microsoft Corporation KEK 2K CA 2023)  : ' + $(if ($Certs.Kek2023) {'PRESENT'} else {'MISSING'})) -ForegroundColor $(if ($Certs.Kek2023) {'Green'} else {'Yellow'})
+}
+
+function Invoke-ServicingAndEventAudit {
+    param(
+        $Certs,
+        [System.Collections.Generic.List[string]]$ActionItems,
+        [System.Collections.Generic.List[string]]$Advisories
+    )
     $sbPath   = 'HKLM:\SYSTEM\CurrentControlSet\Control\SecureBoot'
     $servPath = 'HKLM:\SYSTEM\CurrentControlSet\Control\SecureBoot\Servicing'
     $attrPath = 'HKLM:\SYSTEM\CurrentControlSet\Control\SecureBoot\Servicing\DeviceAttributes'
 
-    $availRaw      = Get-RegValueSafe -Path $sbPath   -Name 'AvailableUpdates'
-    $availU32      = ConvertTo-UInt32Safe -Value $availRaw
-    $optOut        = Get-RegValueSafe -Path $sbPath   -Name 'HighConfidenceOptOut'
-    $muOptIn       = Get-RegValueSafe -Path $sbPath   -Name 'MicrosoftUpdateManagedOptIn'
-    $availPolRaw   = Get-RegValueSafe -Path $servPath -Name 'AvailableUpdatesPolicy'
-    $availPolU32   = ConvertTo-UInt32Safe -Value $availPolRaw
-    $bucketConf    = Get-RegValueSafe -Path $servPath -Name 'BucketConfidenceLevel'
-    $bucketId      = Get-RegValueSafe -Path $servPath -Name 'BucketId'
-    $status        = Get-RegValueSafe -Path $servPath -Name 'UEFICA2023Status'
-    $capable       = Get-RegValueSafe -Path $servPath -Name 'WindowsUEFICA2023Capable'
-    $errRaw        = Get-RegValueSafe -Path $servPath -Name 'UEFICA2023Error'
-    $errEvent      = Get-RegValueSafe -Path $servPath -Name 'UEFICA2023ErrorEvent'
+    $availU32    = ConvertTo-UInt32Safe -Value (Get-RegValueSafe -Path $sbPath   -Name 'AvailableUpdates')
+    $optOut      = Get-RegValueSafe -Path $sbPath   -Name 'HighConfidenceOptOut'
+    $muOptIn     = Get-RegValueSafe -Path $sbPath   -Name 'MicrosoftUpdateManagedOptIn'
+    $availPolU32 = ConvertTo-UInt32Safe -Value (Get-RegValueSafe -Path $servPath -Name 'AvailableUpdatesPolicy')
+    $bucketConf  = Get-RegValueSafe -Path $servPath -Name 'BucketConfidenceLevel'
+    $bucketId    = Get-RegValueSafe -Path $servPath -Name 'BucketId'
+    $status      = Get-RegValueSafe -Path $servPath -Name 'UEFICA2023Status'
+    $capable     = Get-RegValueSafe -Path $servPath -Name 'WindowsUEFICA2023Capable'
+    $errU32      = ConvertTo-UInt32Safe -Value (Get-RegValueSafe -Path $servPath -Name 'UEFICA2023Error')
+    $errEvent    = Get-RegValueSafe -Path $servPath -Name 'UEFICA2023ErrorEvent'
 
     $fwVer  = [string](Get-RegValueSafe -Path $attrPath -Name 'FirmwareVersion')
     $fwDate = [string](Get-RegValueSafe -Path $attrPath -Name 'FirmwareReleaseDate')
@@ -567,52 +511,46 @@ function Invoke-SecureBootAudit {
             }
         } catch { }
     }
-    if ([string]::IsNullOrEmpty($fwVer)) {
-        $fwVer  = [string](Get-RegValueSafe -Path 'HKLM:\HARDWARE\DESCRIPTION\System\BIOS' -Name 'BIOSVersion')
-        $fwDate = [string](Get-RegValueSafe -Path 'HKLM:\HARDWARE\DESCRIPTION\System\BIOS' -Name 'BIOSReleaseDate')
-    }
 
     # Additive pending mask excludes 0x4000 (conditional modifier remains set after completion)
     $pendingAdditiveBits = ($null -ne $availU32) -and (($availU32 -band 0x1944) -ne 0)
     $revocationBits      = ($null -ne $availU32) -and (($availU32 -band 0x0682) -ne 0)
-    $isStaged            = $pendingAdditiveBits -or ($status -eq 'InProgress')
+    $isStaged            = $pendingAdditiveBits -or ($status -eq 'InProgress') -or ($status -eq 'PendingReboot')
 
-    $sbTaskInfo = Get-SecureBootTaskSafe
-    $sbDir      = Join-Path $env:WINDIR 'System32\SecureBootUpdates'
-    $sbBins     = @(Get-ChildItem -Path $sbDir -Filter '*.bin' -ErrorAction SilentlyContinue)
-    $hasWinCs   = Test-Path (Join-Path $env:SYS_DIR 'WinCsFlags.exe')
+    $sbTask = $null
+    try { $sbTask = Get-ScheduledTask -TaskPath '\Microsoft\Windows\PI\' -TaskName 'Secure-Boot-Update' -ErrorAction SilentlyContinue } catch { }
+    $sbBins = @(Get-ChildItem -LiteralPath (Join-Path $env:WINDIR 'System32\SecureBootUpdates') -Filter '*.bin' -ErrorAction SilentlyContinue)
+    $winCs  = Get-WinCsSecureBootStatus
 
     $fwInfoEvent = $null
     $fwErrEvent  = $null
-    try { $fwInfoEvent = Get-WinEvent -FilterHashtable @{ LogName = 'System'; ProviderName = 'Microsoft-Windows-TPM-WMI'; Id = 1801, 1808 } -MaxEvents 1 -ErrorAction SilentlyContinue } catch { }
-    try { $fwErrEvent  = Get-WinEvent -FilterHashtable @{ LogName = 'System'; ProviderName = 'Microsoft-Windows-TPM-WMI'; Id = 1032, 1795, 1796, 1802, 1803 } -MaxEvents 1 -ErrorAction SilentlyContinue } catch { }
+    try { $fwInfoEvent = @(Get-WinEvent -FilterHashtable @{ LogName = 'System'; ProviderName = 'Microsoft-Windows-TPM-WMI'; Id = 1801, 1808 } -MaxEvents 1 -ErrorAction Stop) | Select-Object -First 1 } catch { }
+    try { $fwErrEvent  = @(Get-WinEvent -FilterHashtable @{ LogName = 'System'; ProviderName = 'Microsoft-Windows-TPM-WMI'; Id = 1032, 1795, 1796, 1802, 1803 } -MaxEvents 1 -ErrorAction Stop) | Select-Object -First 1 } catch { }
+
+    $bootMgrReady   = if ($null -ne $capable) { [int]$capable -ge 2 } else { ($status -eq 'Updated') }
+    $fully2023Ready = $Certs.Has2023 -and $Certs.Kek2023 -and $bootMgrReady -and (-not $Certs.Needs3p2023) -and (-not $isStaged)
 
     $capableText = switch ($capable) {
         0 { '0 (Not yet enrolled / not capable)' }
         1 { '1 (Windows UEFI CA 2023 in DB; 2023 Boot Manager not yet active)' }
         2 { '2 (Windows UEFI CA 2023 in DB AND booting 2023-signed Boot Manager)' }
-        default { if ($null -eq $capable) { 'Not Reported (older OS build or task has not run)' } else { [string]$capable } }
+        default { if ($null -eq $capable) { 'Not Reported (servicing task has not run yet)' } else { [string]$capable } }
     }
 
-    Write-Host '[6/8] Servicing Status, Policy, Firmware Telemetry & TPM-WMI Events:'
+    Write-Host '[6/8] Servicing Status, WinCS Flags, Policy & TPM-WMI Events:'
     if (-not [string]::IsNullOrEmpty($fwVer)) {
         $fwLabel = if (-not [string]::IsNullOrEmpty($fwDate)) { "$fwVer (Date: $fwDate)" } else { $fwVer }
         Write-Host ('      - OEM UEFI/BIOS Firmware : ' + $fwLabel) -ForegroundColor Gray
     }
-    Write-Host ('      - UEFICA2023Status       : ' + $(if ($status) { $status } else { 'NotStarted / Not Reported' })) -ForegroundColor $(if ($status -eq 'Updated') {'Green'} elseif ($status -eq 'InProgress') {'Cyan'} elseif ($status -eq 'Failed') {'Red'} else {'White'})
+    Write-Host ('      - UEFICA2023Status       : ' + $(if ($status) { $status } else { 'NotStarted / Not Reported' })) -ForegroundColor $(if ($status -eq 'Updated') {'Green'} elseif ($status -eq 'InProgress' -or $status -eq 'PendingReboot') {'Cyan'} elseif ($status -eq 'Failed') {'Red'} else {'White'})
     Write-Host ('      - WindowsUEFICA2023Cap.  : ' + $capableText) -ForegroundColor $(if ($capable -eq 2) {'Green'} elseif ($capable -eq 1) {'Cyan'} else {'Yellow'})
-    if ($null -ne $availU32) {
-        $flagSummary = Format-AvailableUpdatesFlags -Mask $availU32
-        Write-Host ('      - AvailableUpdates       : ' + ('0x{0:X4}' -f $availU32) + ' [' + $flagSummary + ']')
-    } else {
-        Write-Host '      - AvailableUpdates       : Not Set'
-    }
+    Write-Host ('      - AvailableUpdates       : ' + $(if ($null -ne $availU32) { ('0x{0:X4}' -f $availU32) + ' [' + (Format-AvailableUpdatesFlags -Mask $availU32) + ']' } else { 'Not Set' }))
     if ($null -ne $availPolU32) {
         Write-Host ('      - AvailableUpdatesPolicy : ' + ('0x{0:X4}' -f $availPolU32) + ' [' + (Format-AvailableUpdatesFlags -Mask $availPolU32) + ']') -ForegroundColor Cyan
     }
     if ($revocationBits) {
         Write-Host '      - [!] DBX REVOCATION BIT : Irreversible revocation/anti-rollback flag detected in AvailableUpdates!' -ForegroundColor Red
-        $advisories.Add('DBX/SBAT/SVN revocation flag is staged in AvailableUpdates. Confirm Windows UEFI CA 2023 is enrolled and recovery/boot media is rebuilt before rebooting.')
+        $Advisories.Add('DBX/SBAT/SVN revocation flag is staged in AvailableUpdates. Confirm Windows UEFI CA 2023 is enrolled and recovery/boot media is rebuilt before rebooting.')
     }
     if ($optOut -eq 1) {
         Write-Host '      - HighConfidenceOptOut   : 1 (Automatic Windows Update deployment opted out by policy)' -ForegroundColor Yellow
@@ -626,12 +564,13 @@ function Invoke-SecureBootAudit {
         $bSuffix = if (-not [string]::IsNullOrEmpty([string]$bucketId)) { " (BucketId: $bucketId)" } else { '' }
         Write-Host ('      - CFR Bucket Confidence  : ' + $bucketConf + $bSuffix) -ForegroundColor Gray
     }
-    $winCsNote = if ($hasWinCs) { ' | WinCsFlags.exe: Present' } else { '' }
-    if ($sbTaskInfo.Exists) {
-        Write-Host ('      - Secure-Boot-Update Task: ' + $sbTaskInfo.State + ' | Payloads: ' + $sbBins.Count + ' .bin file(s)' + $winCsNote) -ForegroundColor $(if (-not $sbTaskInfo.Disabled -and $sbBins.Count -gt 0) {'Green'} else {'Yellow'})
+    Write-Host ('      - WinCsFlags (F33E0C8E)  : ' + $winCs.Summary) -ForegroundColor Gray
+    if ($null -ne $sbTask) {
+        $tState = [string]$sbTask.State
+        Write-Host ('      - Secure-Boot-Update Task: ' + $tState + ' | Payloads: ' + $sbBins.Count + ' .bin file(s)') -ForegroundColor $(if ($tState -ne 'Disabled' -and $sbBins.Count -gt 0) {'Green'} else {'Yellow'})
     } else {
-        Write-Host ('      - Secure-Boot-Update Task: NOT FOUND | Payloads: ' + $sbBins.Count + ' .bin file(s)' + $winCsNote) -ForegroundColor Yellow
-        $advisories.Add('The \Microsoft\Windows\PI\Secure-Boot-Update task was not found. Install current Windows Cumulative Updates (or Windows 10 ESU/LTSC updates) before running Update-SecureBoot.cmd.')
+        Write-Host ('      - Secure-Boot-Update Task: NOT FOUND | Payloads: ' + $sbBins.Count + ' .bin file(s)') -ForegroundColor Yellow
+        $Advisories.Add('The \Microsoft\Windows\PI\Secure-Boot-Update task was not found. Install the latest Windows 11 Cumulative Update before running Update-SecureBoot.cmd.')
     }
 
     if ($null -ne $fwInfoEvent) {
@@ -647,54 +586,55 @@ function Invoke-SecureBootAudit {
             1803 { 'Required OEM PK-signed KEK update not found for this device' }
             default { 'Secure Boot update error' }
         }
-        Write-Host ('      - Latest Blocker Event   : TPM-WMI Event ID ' + $fwErrEvent.Id + ' (' + $errNote + ' at ' + $fwErrEvent.TimeCreated + ')') -ForegroundColor Yellow
-        if ($fwErrEvent.Id -eq 1032) {
-            $actionItems.Add('RESOLVE BITLOCKER BLOCK (Event ID 1032): Verify recovery key backup, then run Update-SecureBoot.cmd to suspend BitLocker (-RebootCount 0) before rebooting.')
+        $superseded = ($null -ne $fwInfoEvent -and $fwInfoEvent.Id -eq 1808 -and $fwInfoEvent.TimeCreated -ge $fwErrEvent.TimeCreated)
+        if ($superseded -or $fully2023Ready) {
+            Write-Host ('      - Historical Blocker Evt : TPM-WMI Event ID ' + $fwErrEvent.Id + ' (' + $errNote + ' at ' + $fwErrEvent.TimeCreated + ' - superseded)') -ForegroundColor DarkGray
         } else {
-            $actionItems.Add('RESOLVE FIRMWARE EVENT (Event ID ' + $fwErrEvent.Id + ' - ' + $errNote + '): Install the latest OEM BIOS/UEFI firmware update, reboot once, then run Update-SecureBoot.cmd.')
+            Write-Host ('      - Latest Blocker Event   : TPM-WMI Event ID ' + $fwErrEvent.Id + ' (' + $errNote + ' at ' + $fwErrEvent.TimeCreated + ')') -ForegroundColor Yellow
+            if ($fwErrEvent.Id -eq 1032) {
+                $ActionItems.Add('RESOLVE BITLOCKER BLOCK (Event ID 1032): Verify recovery key backup, then run Update-SecureBoot.cmd to suspend BitLocker (-rc 2 or -rc 0) before rebooting.')
+            } else {
+                $ActionItems.Add('RESOLVE FIRMWARE EVENT (Event ID ' + $fwErrEvent.Id + ' - ' + $errNote + '): Install the latest OEM BIOS/UEFI firmware update, reboot once, then run Update-SecureBoot.cmd.')
+            }
         }
     }
 
-    $errU32 = ConvertTo-UInt32Safe -Value $errRaw
     if ($null -ne $errU32 -and $errU32 -ne 0) {
-        $hexErr = '0x{0:X8}' -f $errU32
+        $hexErr      = '0x{0:X8}' -f $errU32
         $errEvSuffix = if ($null -ne $errEvent -and [int]$errEvent -ne 0) { " (Event ID $errEvent)" } else { '' }
         Write-Host ('      - Last Servicing Error   : ' + $hexErr + $errEvSuffix) -ForegroundColor Red
-        $actionItems.Add('RESOLVE SERVICING ERROR (' + $hexErr + $errEvSuffix + '): Previous Secure Boot update reported an error. Install latest OEM BIOS/UEFI firmware and Windows Cumulative Updates, then run Update-SecureBoot.cmd.')
+        Write-Host ('        Detail                 : ' + (Get-SecureBootErrorDescription -HexCode $hexErr)) -ForegroundColor Yellow
+        if (-not $fully2023Ready) {
+            $ActionItems.Add('RESOLVE SERVICING ERROR (' + $hexErr + $errEvSuffix + '): Previous Secure Boot update reported an error. Install latest OEM BIOS/UEFI firmware and Windows Cumulative Updates, then run Update-SecureBoot.cmd.')
+        }
     }
 
-    # ------------------------------------------------------------------------
-    # [7/8] ENDPOINT SECURITY & DEFENDER TAMPER PROTECTION
-    # ------------------------------------------------------------------------
-    Set-TerminalProgress -State 1 -Percent 84
+    return New-Object PSObject -Property @{
+        BootMgrReady   = $bootMgrReady
+        Fully2023Ready = $fully2023Ready
+        IsStaged       = $isStaged
+    }
+}
+
+function Show-EndpointSecurity {
     $avList = New-Object System.Collections.Generic.List[string]
     try {
         $scAv = @(Get-CimInstance -Namespace 'root\SecurityCenter2' -ClassName 'AntivirusProduct' -ErrorAction Stop)
         foreach ($a in $scAv) {
-            if ($null -ne $a -and ($a.PSObject.Properties.Name -contains 'displayName')) {
-                $dn = [string]$a.displayName
-                if (-not [string]::IsNullOrEmpty($dn) -and $dn -ne 'Windows Defender' -and $dn -ne 'Microsoft Defender Antivirus') {
-                    if (-not $avList.Contains($dn)) { $avList.Add($dn) }
-                }
-            }
+            if ($null -eq $a -or -not ($a.PSObject.Properties.Name -contains 'displayName')) { continue }
+            $dn = [string]$a.displayName
+            if ([string]::IsNullOrEmpty($dn) -or $dn -eq 'Windows Defender' -or $dn -eq 'Microsoft Defender Antivirus') { continue }
+            if (-not $avList.Contains($dn)) { $avList.Add($dn) }
         }
     } catch { }
 
     $tpOn = $false
-    $tpChecked = $false
     try {
-        if (Get-Command Get-MpComputerStatus -ErrorAction SilentlyContinue) {
-            $mp = Get-MpComputerStatus -ErrorAction Stop
-            if ($null -ne $mp -and ($mp.PSObject.Properties.Name -contains 'IsTamperProtected')) {
-                $tpOn = [bool]$mp.IsTamperProtected
-                $tpChecked = $true
-            }
+        $mp = Get-MpComputerStatus -ErrorAction Stop
+        if ($null -ne $mp -and ($mp.PSObject.Properties.Name -contains 'IsTamperProtected')) {
+            $tpOn = [bool]$mp.IsTamperProtected
         }
     } catch { }
-    if (-not $tpChecked) {
-        $tpVal = Get-RegValueSafe -Path 'HKLM:\SOFTWARE\Microsoft\Windows Defender\Features' -Name 'TamperProtection'
-        $tpOn  = ($tpVal -eq 5 -or $tpVal -eq 1)
-    }
 
     Write-Host '[7/8] Endpoint Security & Tamper Protection:'
     if ($avList.Count -gt 0) {
@@ -703,66 +643,58 @@ function Invoke-SecureBootAudit {
         Write-Host '      - Third-Party AV/EDR   : None detected (or SecurityCenter2 unavailable)' -ForegroundColor Green
     }
     Write-Host ('      - Defender Tamper Prot : ' + $(if ($tpOn) {'ENABLED'} else {'Off / Not Enforced'}))
+    return ,$avList
+}
 
-    # ------------------------------------------------------------------------
-    # [8/8] BITLOCKER / DEVICE ENCRYPTION & RECOVERY KEY CHECK
-    # ------------------------------------------------------------------------
-    Set-TerminalProgress -State 1 -Percent 92
-    $bl = Get-BitLockerStatusSafe -Drive $env:SystemDrive
-    $recText = if ($bl.HasRecoveryPassword -eq $true) { 'Recovery Password Protector PRESENT' } elseif ($bl.HasRecoveryPassword -eq $false) { 'NO Recovery Password Protector Found!' } else { 'Recovery Protector Not Verified' }
-    Write-Host '[8/8] BitLocker / Device Encryption Check:'
-    Write-Host ('      - System Drive (' + $env:SystemDrive + ')      : ' + $bl.Detail) -ForegroundColor $(if ($bl.Active) {'Yellow'} elseif ($bl.State -eq 'OffOrSuspended') {'Green'} else {'Yellow'})
-    if ($bl.Active) {
-        Write-Host ('      - Recovery Protector   : ' + $recText) -ForegroundColor $(if ($bl.HasRecoveryPassword -eq $true) {'Cyan'} else {'Red'})
-    }
-
-    # ------------------------------------------------------------------------
-    # FINAL VERDICT & EXIT CODE CALCULATION
-    # ------------------------------------------------------------------------
-    $needs3p2023     = $has3p2011 -and (-not $has3p2023 -or -not $hasOptRom2023)
-    $bootMgrReady    = if ($null -ne $capable) { [int]$capable -ge 2 } else { ($status -eq 'Updated') -or ($has2023 -and $kek2023) }
-    $fully2023Ready  = $has2023 -and $kek2023 -and $bootMgrReady -and (-not $needs3p2023) -and (-not $isStaged)
-
+function Show-AuditVerdictAndWarnings {
+    param(
+        [bool]$BlockerFound,
+        $Certs,
+        $Servicing,
+        $AvList,
+        $BitLocker,
+        [string]$RecText,
+        [System.Collections.Generic.List[string]]$ActionItems,
+        [System.Collections.Generic.List[string]]$Advisories
+    )
     Write-Host ''
     Write-Host '============================================================================'
-    if ($blockerFound) {
+    if ($BlockerFound) {
         Write-Host ' FINAL VERDICT: NOT READY - Hardware/Firmware blockers must be fixed first.' -ForegroundColor Red
         $script:ExitCode = 4
         Set-TerminalProgress -State 2 -Percent 100
-    } elseif ($fully2023Ready) {
-        if ($has2011) {
-            Write-Host ' FINAL VERDICT: FULLY READY - 2023 DB, KEK 2023 & 2023 Boot Manager active.' -ForegroundColor Green
-        } else {
-            Write-Host ' FINAL VERDICT: FULLY READY - 2023-native Secure Boot trust chain active.' -ForegroundColor Cyan
-        }
+    } elseif ($Servicing.Fully2023Ready) {
+        $readyMsg = if ($Certs.Has2011) { ' FINAL VERDICT: FULLY READY - 2023 DB, KEK 2023 & 2023 Boot Manager active.' } else { ' FINAL VERDICT: FULLY READY - 2023-native Secure Boot trust chain active.' }
+        Write-Host $readyMsg -ForegroundColor $(if ($Certs.Has2011) {'Green'} else {'Cyan'})
         $script:ExitCode = 0
         Set-TerminalProgress -State 1 -Percent 100
-    } elseif ($isStaged) {
+    } elseif ($Servicing.IsStaged) {
         Write-Host ' FINAL VERDICT: UPDATE STAGED - Reboot required to commit queued 2023 updates.' -ForegroundColor Cyan
-        $actionItems.Add('REBOOT TO APPLY STAGED UPDATES: Connect AC power, ensure BitLocker is suspended/off with recovery key backed up, and perform 1-2 full restarts.')
+        $ActionItems.Add('REBOOT TO APPLY STAGED UPDATES: Connect AC power, ensure BitLocker is suspended/off with recovery key backed up, and perform 1-2 full restarts.')
         $script:ExitCode = 20
         Set-TerminalProgress -State 4 -Percent 100
-    } elseif ($has2023) {
+    } elseif ($Certs.Has2023) {
         Write-Host ' FINAL VERDICT: PARTIAL 2023 ENROLLMENT - DB cert present, remaining items pending.' -ForegroundColor Yellow
         $missingParts = New-Object System.Collections.Generic.List[string]
-        if (-not $kek2023) { $missingParts.Add('KEK 2K CA 2023 (0x0004 / OEM BIOS)') }
-        if (-not $bootMgrReady) { $missingParts.Add('2023-signed Boot Manager (0x0100)') }
-        if ($needs3p2023) { $missingParts.Add('3rd-party / Option ROM 2023 CAs (0x5800)') }
-        $actionItems.Add('COMPLETE 2023 ROLLOUT (' + ($missingParts -join ', ') + '): Run Update-SecureBoot.cmd using Mode 1 (0x5944) and check OEM BIOS updates.')
+        if (-not $Certs.Kek2023)        { $missingParts.Add('KEK 2K CA 2023 (0x0004 / OEM BIOS)') }
+        if (-not $Servicing.BootMgrReady) { $missingParts.Add('2023-signed Boot Manager (0x0100)') }
+        if ($Certs.Needs3p2023)         { $missingParts.Add('3rd-party / Option ROM 2023 CAs (0x5800)') }
+        $ActionItems.Add('COMPLETE 2023 ROLLOUT (' + ($missingParts -join ', ') + '): Run Update-SecureBoot.cmd using Mode 1 (0x5944) and check OEM BIOS updates.')
         $script:ExitCode = 10
         Set-TerminalProgress -State 4 -Percent 100
     } else {
         Write-Host ' FINAL VERDICT: ACTION NEEDED - Missing Windows UEFI CA 2023.' -ForegroundColor Yellow
-        $actionItems.Add('ENROLL 2023 SECURE BOOT CERTIFICATES: Connect AC power, confirm BitLocker recovery key backup, and run Update-SecureBoot.cmd (1-2 reboots may be required).')
+        $ActionItems.Add('ENROLL 2023 SECURE BOOT CERTIFICATES: Connect AC power, confirm BitLocker recovery key backup, and run Update-SecureBoot.cmd (1-2 reboots may be required).')
         $script:ExitCode = 10
         Set-TerminalProgress -State 4 -Percent 100
     }
     Write-Host '============================================================================'
 
-    if ($avList.Count -gt 0 -and ($script:ExitCode -eq 10 -or $script:ExitCode -eq 20)) {
+    $avItems = @($AvList | Where-Object { -not [string]::IsNullOrEmpty($_) })
+    if ($avItems.Count -gt 0 -and ($script:ExitCode -eq 10 -or $script:ExitCode -eq 20)) {
         Write-Host ''
         Write-Host '----------------------------------------------------------------------------' -ForegroundColor Yellow
-        Write-Host (' [!] ENDPOINT SECURITY INTERFERENCE WARNING: ' + ($avList -join ', ')) -ForegroundColor Yellow
+        Write-Host (' [!] ENDPOINT SECURITY INTERFERENCE WARNING: ' + ($avItems -join ', ')) -ForegroundColor Yellow
         Write-Host '----------------------------------------------------------------------------' -ForegroundColor Yellow
         Write-Host '  Third-party Endpoint Security / Tamper Protection can block writes to' -ForegroundColor White
         Write-Host '  HKLM\SYSTEM\CurrentControlSet\Control\SecureBoot or UEFI NVRAM variables,' -ForegroundColor White
@@ -773,66 +705,173 @@ function Invoke-SecureBootAudit {
         Write-Host '----------------------------------------------------------------------------' -ForegroundColor Yellow
     }
 
-    if ($actionItems.Count -gt 0) {
+    if ($ActionItems.Count -gt 0) {
         Write-Host ''
         Write-Host 'REQUIRED ACTION STEPS:' -ForegroundColor Yellow
-        $i = 1
-        foreach ($item in $actionItems) {
-            Write-Host ('  ' + $i + '. ' + $item) -ForegroundColor White
-            $i++
+        for ($i = 0; $i -lt $ActionItems.Count; $i++) {
+            Write-Host ('  ' + ($i + 1) + '. ' + $ActionItems[$i]) -ForegroundColor White
         }
     }
 
-    if ($advisories.Count -gt 0) {
+    if ($Advisories.Count -gt 0) {
         Write-Host ''
         Write-Host 'ADVISORIES:' -ForegroundColor Cyan
-        $j = 1
-        foreach ($adv in $advisories) {
-            Write-Host ('  ' + $j + '. ' + $adv) -ForegroundColor Gray
-            $j++
+        for ($j = 0; $j -lt $Advisories.Count; $j++) {
+            Write-Host ('  ' + ($j + 1) + '. ' + $Advisories[$j]) -ForegroundColor Gray
         }
     }
 
-    # Prominent BitLocker PCR[7] Warning when action or reboot is pending
-    if ($script:ExitCode -eq 10 -or $script:ExitCode -eq 20) {
-        Write-Host ''
-        if ($bl.Active -or $bl.State -eq 'Unknown') {
-            Write-Host '****************************************************************************' -ForegroundColor Red
-            Write-Host '  [!] CRITICAL WARNING: BITLOCKER / DEVICE ENCRYPTION ACTIVE OR UNKNOWN ON ' -NoNewline -ForegroundColor White -BackgroundColor Red
-            Write-Host ($env:SystemDrive + '  ') -ForegroundColor White -BackgroundColor Red
-            Write-Host '****************************************************************************' -ForegroundColor Red
-            Write-Host ('  Status Detected : ' + $bl.Detail) -ForegroundColor Yellow
-            Write-Host ('  Recovery Key    : ' + $recText) -ForegroundColor $(if ($bl.HasRecoveryPassword -eq $true) {'Cyan'} else {'Red'})
-            Write-Host ''
-            Write-Host '  ACTION REQUIRED BEFORE REBOOTING:' -ForegroundColor Yellow
-            Write-Host '  1. Verify your 48-digit BitLocker Recovery Key is safely backed up' -ForegroundColor White
-            Write-Host '     (Entra ID / Active Directory / Microsoft Account / offline copy).' -ForegroundColor White
-            Write-Host '  2. Run Update-SecureBoot.cmd (it prompts to suspend BitLocker across' -ForegroundColor White
-            Write-Host '     reboots before staging Secure Boot certificate updates).' -ForegroundColor White
-            Write-Host ''
-            Write-Host '  WHY THIS MATTERS:' -ForegroundColor Red
-            Write-Host '  - Updating UEFI DB/KEK or Boot Manager changes TPM PCR[7] measurements.' -ForegroundColor Gray
-            Write-Host '  - Without suspending BitLocker first, Windows will prompt for the' -ForegroundColor Gray
-            Write-Host '    48-digit BitLocker Recovery Key at startup.' -ForegroundColor Gray
-            Write-Host '****************************************************************************' -ForegroundColor Red
-        } else {
-            Write-Host ('[BITLOCKER CHECK] Safe to proceed: BitLocker is OFF or SUSPENDED (' + $bl.Detail + ').') -ForegroundColor Green
-        }
+    if ($script:ExitCode -ne 10 -and $script:ExitCode -ne 20) { return }
+
+    Write-Host ''
+    if (-not $BitLocker.Active -and $BitLocker.State -ne 'Unknown') {
+        Write-Host ('[BITLOCKER CHECK] Safe to proceed: BitLocker is OFF or SUSPENDED (' + $BitLocker.Detail + ').') -ForegroundColor Green
+        return
     }
+    Write-Host '****************************************************************************' -ForegroundColor Red
+    Write-Host '  [!] CRITICAL WARNING: BITLOCKER / DEVICE ENCRYPTION ACTIVE OR UNKNOWN ON ' -NoNewline -ForegroundColor White -BackgroundColor Red
+    Write-Host ($env:SystemDrive + '  ') -ForegroundColor White -BackgroundColor Red
+    Write-Host '****************************************************************************' -ForegroundColor Red
+    Write-Host ('  Status Detected : ' + $BitLocker.Detail) -ForegroundColor Yellow
+    Write-Host ('  Recovery Key    : ' + $RecText) -ForegroundColor $(if ($BitLocker.HasRecoveryPassword -eq $true) {'Cyan'} else {'Red'})
+    Write-Host ''
+    Write-Host '  ACTION REQUIRED BEFORE REBOOTING:' -ForegroundColor Yellow
+    Write-Host '  1. Verify your 48-digit BitLocker Recovery Key is safely backed up' -ForegroundColor White
+    Write-Host '     (Entra ID / Active Directory / Microsoft Account / offline copy).' -ForegroundColor White
+    Write-Host '  2. Run Update-SecureBoot.cmd (it prompts to suspend BitLocker across' -ForegroundColor White
+    Write-Host '     reboots before staging Secure Boot certificate updates).' -ForegroundColor White
+    Write-Host ''
+    Write-Host '  WHY THIS MATTERS:' -ForegroundColor Red
+    Write-Host '  - Updating UEFI DB/KEK or Boot Manager changes TPM PCR[7] measurements.' -ForegroundColor Gray
+    Write-Host '  - Without suspending BitLocker first, Windows will prompt for the' -ForegroundColor Gray
+    Write-Host '    48-digit BitLocker Recovery Key at startup.' -ForegroundColor Gray
+    Write-Host '****************************************************************************' -ForegroundColor Red
+}
+
+$sleepGuarded = $false
+$quickEditGuarded = $false
+[uint32]$origConsoleMode = 0
+
+function Invoke-SecureBootAudit25H2 {
+    $os            = Get-Windows11OsInfo
+    $hostNameLabel = if ($script:IsWindowsTerminal) { 'Windows Terminal' } else { 'Windows Console Host' }
+
+    Write-Host '============================================================================' -ForegroundColor Cyan
+    Write-Host ' Windows 11 25H2+ UEFI Secure Boot 2023 Readiness Audit (Read-Only) v3.1.0' -ForegroundColor Cyan
+    Write-Host '============================================================================' -ForegroundColor Cyan
+    Write-Host ('  OS / Build  : ' + $os.ProductName + ' ' + $os.Version + ' (Build ' + $os.FullBuild + ', ' + $os.Arch + ')') -ForegroundColor Gray
+    Write-Host ('  Console Host: ' + $hostNameLabel + ' | Sleep Guard: ' + $(if ($sleepGuarded) {'Active'} else {'Unavailable'}) + ' | QuickEdit Anti-Pause: ' + $(if ($quickEditGuarded) {'Active'} else {'Unavailable'})) -ForegroundColor DarkGray
+    Write-Host ''
+
+    if ($os.BuildNumber -lt 26200) {
+        Write-Host '[WRONG OS TRACK] This main standalone script targets Windows 11 25H2 and newer (Build 26200+).' -ForegroundColor Yellow
+        Write-Host ('                 Detected: ' + $os.ProductName + ' ' + $os.Version + ' (Build ' + $os.FullBuild + ').') -ForegroundColor White
+        Write-Host ''
+        Write-Host '  ACTION: Run the Compatibility Standalone script for Windows 11 24H2 and older / Windows 10:' -ForegroundColor Cyan
+        Write-Host '          scripts\compat\Check-SecureBoot2023-Compat.cmd' -ForegroundColor White
+        Set-TerminalProgress -State 2 -Percent 100
+        $script:ExitCode = 11
+        return
+    }
+
+    Import-Module SecureBoot -DisableNameChecking -Verbose:$false -WarningAction SilentlyContinue -ErrorAction SilentlyContinue
+    $actionItems  = New-Object System.Collections.Generic.List[string]
+    $advisories   = New-Object System.Collections.Generic.List[string]
+    $blockerFound = $false
+
+    # [1/8] UEFI Boot Mode & Secure Boot State
+    Set-TerminalProgress -State 1 -Percent 15
+    try {
+        $sbEnabled = [bool](Confirm-SecureBootUEFI)
+    } catch {
+        Write-Host '[1/8] Secure Boot State   : UNSUPPORTED / LEGACY BIOS MODE' -ForegroundColor Red
+        Write-Host ''
+        Write-Host '============================================================================' -ForegroundColor Red
+        Write-Host ' DEPLOYMENT BLOCKER: LEGACY BIOS / CSM MODE DETECTED' -ForegroundColor Red
+        Write-Host '============================================================================' -ForegroundColor Red
+        Write-Host 'REQUIRED REMEDIATION STEPS:' -ForegroundColor Yellow
+        Write-Host '  1. Reboot into UEFI/BIOS Setup.' -ForegroundColor White
+        Write-Host '  2. Disable Legacy Support / CSM and set Boot Mode to UEFI Native.' -ForegroundColor White
+        Write-Host '  3. Enable Secure Boot, save changes, and reboot.' -ForegroundColor White
+        Set-TerminalProgress -State 2 -Percent 100
+        $script:ExitCode = 1
+        return
+    }
+    if ($sbEnabled) {
+        Write-Host '[1/8] Secure Boot State   : ENABLED (UEFI Native)' -ForegroundColor Green
+    } else {
+        Write-Host '[1/8] Secure Boot State   : DISABLED IN UEFI FIRMWARE' -ForegroundColor Red
+        $blockerFound = $true
+        $actionItems.Add('ENABLE SECURE BOOT: Reboot into UEFI/BIOS Setup -> Security/Boot -> set Secure Boot to Enabled -> Save & Exit.')
+    }
+
+    # [2/8] UEFI Firmware Mode (SetupMode)
+    Set-TerminalProgress -State 1 -Percent 25
+    try {
+        $setupModeVar = Get-SecureBootUEFI -Name SetupMode -ErrorAction Stop
+        if ($null -eq $setupModeVar -or $null -eq $setupModeVar.Bytes -or $setupModeVar.Bytes.Length -eq 0) {
+            throw 'Empty SetupMode variable'
+        }
+        if ($setupModeVar.Bytes[0] -eq 0) {
+            Write-Host '[2/8] UEFI Firmware Mode  : User/Deployed Mode (SetupMode = 0 - Ready)' -ForegroundColor Green
+        } else {
+            Write-Host '[2/8] UEFI Firmware Mode  : Setup Mode (SetupMode = 1 - Keys Unprovisioned)' -ForegroundColor Red
+            $blockerFound = $true
+            $actionItems.Add('RESTORE FACTORY SECURE BOOT KEYS: Firmware is in SetupMode (1). Enter UEFI/BIOS -> Secure Boot -> Restore Factory Keys / Install Default Keys -> Save & Reboot.')
+        }
+    } catch {
+        Write-Host '[2/8] UEFI Firmware Mode  : Unable to query SetupMode variable' -ForegroundColor Yellow
+    }
+
+    # [3/8] TPM 2.0 Hardware & Spec Version
+    Set-TerminalProgress -State 1 -Percent 35
+    Show-TpmReadiness -Advisories $advisories
+
+    # [4/8] & [5/8] Enrolled UEFI DB & KEK Certificates
+    Set-TerminalProgress -State 1 -Percent 48
+    $certs = Get-UefiCertInventory
+    if ($null -ne $certs.DbError) {
+        Write-Host ('[4/8] Enrolled UEFI DB Certificates: ERROR reading db (' + $certs.DbError + ')') -ForegroundColor Red
+        Set-TerminalProgress -State 2 -Percent 100
+        $script:ExitCode = 3
+        return
+    }
+    Show-CertInventory -Certs $certs
+
+    # [6/8] Servicing Status, WinCS Flags, Policy & TPM-WMI Events
+    Set-TerminalProgress -State 1 -Percent 72
+    $servicing = Invoke-ServicingAndEventAudit -Certs $certs -ActionItems $actionItems -Advisories $advisories
+
+    # [7/8] Endpoint Security & Defender Tamper Protection
+    Set-TerminalProgress -State 1 -Percent 84
+    $avList = Show-EndpointSecurity
+
+    # [8/8] BitLocker / Device Encryption & Recovery Key Check
+    Set-TerminalProgress -State 1 -Percent 92
+    $bl = Get-BitLockerStatusModern -Drive $env:SystemDrive
+    $recText = if ($bl.HasRecoveryPassword -eq $true) { 'Recovery Password Protector PRESENT' } elseif ($bl.HasRecoveryPassword -eq $false) { 'NO Recovery Password Protector Found!' } else { 'Recovery Protector Not Verified' }
+    Write-Host '[8/8] BitLocker / Device Encryption Check:'
+    Write-Host ('      - System Drive (' + $env:SystemDrive + ')      : ' + $bl.Detail) -ForegroundColor $(if ($bl.Active) {'Yellow'} elseif ($bl.State -eq 'OffOrSuspended') {'Green'} else {'Yellow'})
+    if ($bl.Active) {
+        Write-Host ('      - Recovery Protector   : ' + $recText) -ForegroundColor $(if ($bl.HasRecoveryPassword -eq $true) {'Cyan'} else {'Red'})
+    }
+
+    Show-AuditVerdictAndWarnings -BlockerFound $blockerFound -Certs $certs -Servicing $servicing -AvList $avList -BitLocker $bl -RecText $recText -ActionItems $actionItems -Advisories $advisories
 }
 
 try {
-    try { $sleepGuarded = [SBCheckNative.ConsoleGuard]::PreventSleep() } catch { }
-    try { $quickEditGuarded = [SBCheckNative.ConsoleGuard]::DisableQuickEdit([ref]$origConsoleMode) } catch { }
+    try { $sleepGuarded = [SBCheck25H2Native.ConsoleGuard]::PreventSleep() } catch { }
+    try { $quickEditGuarded = [SBCheck25H2Native.ConsoleGuard]::DisableQuickEdit([ref]$origConsoleMode) } catch { }
     Set-TerminalProgress -State 1 -Percent 5
-    $null = Invoke-SecureBootAudit
+    $null = Invoke-SecureBootAudit25H2
 } finally {
+    Wait-ExitConfirmation
     Set-TerminalProgress -State 0 -Percent 0
     if ($quickEditGuarded) {
-        try { [SBCheckNative.ConsoleGuard]::RestoreConsoleMode($origConsoleMode) } catch { }
+        try { [SBCheck25H2Native.ConsoleGuard]::RestoreConsoleMode($origConsoleMode) } catch { }
     }
     if ($sleepGuarded) {
-        try { [SBCheckNative.ConsoleGuard]::RestoreSleep() } catch { }
+        try { [SBCheck25H2Native.ConsoleGuard]::RestoreSleep() } catch { }
     }
 }
 

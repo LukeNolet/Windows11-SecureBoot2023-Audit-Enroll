@@ -5,29 +5,65 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [3.1.0] - 2026-11-30
+
+### Added
+- **Hardened Administrator Detection (`fltmc.exe` + `whoami /groups`):** Replaced `net session` across all four standalone scripts with `%SYS_DIR%\fltmc.exe` and `%SYS_DIR%\whoami.exe /groups` (`S-1-5-16-12288` High Mandatory Level SID fallback) so privilege detection works reliably even when the Windows Server (`LanmanServer`) service is stopped or disabled.
+- **Automatic Windows Terminal Launch:** Replaced the 20-second Windows Terminal prompt with automatic elevated Windows Terminal launch (`wt.exe -w new new-tab --title ... -- cmd.exe /d /c call ...`) across all four scripts when `WT_SESSION` is not already set, protected against relaunch loops via `SB_WT_LAUNCHED=1`, with `;` path escaping and graceful fallback to `conhost.exe`.
+- **Automatic `Win32_Battery` Power Source Detection:** Added `Get-PowerSourceStatus` (`Win32_Battery.BatteryStatus`) in both enrollment scripts to detect battery-discharge state (`1`, `4`, `5`) vs. AC/charging (`2`, `6`, `7`, `8`, `9`) or desktop systems before the operator AC/UPS power confirmation prompt.
+- **BitLocker Suspension Mode Choice (`-rc 2` vs. `-rc 0`):** Both enrollment scripts now offer **`[1]` 2 reboot cycles (`-RebootCount 2` / `DisableCount = 2` / `-rc 2` — Recommended; auto-resumes)** alongside **`[2]` indefinite (`-RebootCount 0` / `DisableCount = 0` / `-rc 0`)** after recovery key backup verification, and dynamically tailor post-staging BitLocker instructions to the chosen mode.
+- **250 ms Key-Flushed `ENTER` / `ESC` Exit Wait:** Added `Wait-ExitConfirmation` in each script's `finally` block (auto-skipped when stdin is redirected) to flush buffered keypresses for 250 ms and wait explicitly for `ENTER` or `ESC`, eliminating accidental premature window dismissal and duplicate `pause` prompts.
+- **Inline `UEFICA2023Error` Decoder in Audit Scripts:** Added `Get-SecureBootErrorDescription` to both `Check-SecureBoot2023.cmd` and `Check-SecureBoot2023-Compat.cmd` so non-zero servicing errors are explained immediately during read-only audits.
+
+### Changed
+- **Modular Refactoring & Flattened Nesting (All 4 Scripts):** Decomposed monolithic audit and enrollment orchestrators into focused single-responsibility helper functions (`Get-BitLockerStatusFromModule`, `Get-BitLockerStatusFromCim`, `Get-BitLockerStatusFromManageBde`, `Get-UefiCertInventory`, `Show-TpmReadiness*`, `Show-CertInventory`, `Invoke-ServicingAndEventAudit*`, `Show-EndpointSecurity*`, `Show-AuditVerdictAndWarnings*`, `Test-UefiAndComplianceGate*`, `Test-TaskAndPayloadGate*`, `Test-PendingRebootAndFirmwareGate`, `Select-DeploymentMode`, `Invoke-BitLockerSafetyGate*`, `Invoke-PowerSourceGate`, `Invoke-AvailableUpdatesStaging*`), flattened deep nesting via guard clauses, and removed unused dead properties (`EditionId`, unused `OsFamily`) while preserving pure single-file standalone portability and zero disk/temp file writes.
+- **Reordered All Read-Only Enrollment Pre-Flight Gates Before BitLocker Suspension (Checks 1–5):** Moved UEFI Secure Boot / `SetupMode` / already-compliant skip, task & `.bin` payload verification, pending OS/BIOS restart check, Deployment Mode selection, and `Win32_Battery` AC power verification ahead of BitLocker suspension (Check 6/7) so blocked, already-compliant, battery-aborted, or operator-cancelled runs never unnecessarily suspend BitLocker.
+- **Hardened Literal-Path Quoting & Quiet Module Imports:** Switched UAC and Windows Terminal relaunchers from `Split-Path -Parent` to `[System.IO.Path]::GetDirectoryName(...)` with `cmd.exe /d /c call`, qualified `%SYS_DIR%\where.exe`, added `DisableDelayedExpansion` explicitly to CMD headers, switched registry/path lookups to `-LiteralPath`, and silenced module import verbosity (`-DisableNameChecking -Verbose:$false -WarningAction SilentlyContinue`).
+
+### Fixed
+- **Fixed WOW64 `Sysnative` Path Bug Inside 64-Bit PowerShell:** Replaced `Join-Path $env:SYS_DIR ...` inside PowerShell relaunchers and payloads (`cmd.exe`, `WinCsFlags.exe`, `manage-bde.exe`, `schtasks.exe`) with `Join-Path ([Environment]::SystemDirectory) ...` because `%WINDIR%\Sysnative` does not exist inside a native 64-bit PowerShell process launched from a 32-bit WOW64 caller.
+- **Fixed Unparenthesized `Write-Host` Concatenation Bug in Compat Scripts:** Fixed `Write-Host '[UNSUPPORTED OS] ... (' + $os.FullBuild + ')...'` in both `scripts/compat/Check-SecureBoot2023-Compat.cmd` and `scripts/compat/Update-SecureBoot-Compat.cmd` (which previously printed literal `+` tokens on pre-Windows 10 builds).
+- **Fixed `Win32_EncryptableVolume` CIM `ReturnValue` Validation:** Added explicit `ReturnValue -eq 0` checks on `GetProtectionStatus` and `GetConversionStatus` CIM method results across all four scripts so a failed WMI/CIM call can never misread a default `0` as `Protection Off`.
+- **Prevented `List[string]` Pipeline Unrolling Under `Set-StrictMode -Version 2.0`:** Preserved empty and single-element third-party AV/EDR lists via unary comma return (`return ,$avList`) and safe `@($AvList | ...)` wrapping so `.Count` never throws `PropertyNotFoundException`.
+- **Preserved Unsigned `[uint32]` Passthrough in `ConvertTo-UInt32Safe`:** Added direct `$Value -is [uint32]` fast path before signed `[int]` conversion.
+
+## [3.0.0] - 2026-11-30
+
+### Added
+- **Separated Two-Track Standalone Architecture:**
+  - **Main Standalone (`scripts/Check-SecureBoot2023.cmd` & `scripts/Update-SecureBoot.cmd`):** Dedicated to **Windows 11 `25H2`, `26H2`, and newer** (`Build 26200+`, `x64` / `ARM64`) using streamlined modern APIs only, with live read-only `WinCsFlags.exe /query --key F33E0C8E002` inspection in the audit script.
+  - **Compatibility Standalone (`scripts/compat/Check-SecureBoot2023-Compat.cmd` & `scripts/compat/Update-SecureBoot-Compat.cmd`):** Dedicated to **Windows 10 (`1507`–`22H2` / LTSC / ESU) and Windows 11 (`21H2`–`24H2`)** (`Builds 10240–26199`, `x86` / `x64` / `ARM64`) with full layered official-API fallbacks (`ReleaseId`/`1507`, `UEFISecureBootEnabled`/`PEFirmwareType`, `Win32_Tpm` CIM fallback, `schtasks.exe`, `manage-bde.exe`, `HARDWARE\DESCRIPTION\System\BIOS`, Defender registry fallback, and legacy `conhost.exe`).
+- **OS Track Boundary Guard (Exit Code `11`):** Both tracks validate `CurrentBuildNumber` at startup and exit cleanly with code `11` and the exact path to the matching track if launched on the opposite OS generation.
+- **Enterprise Policy & Staged State Notices:** Both enrollment scripts now report active `AvailableUpdatesPolicy` (GPO/MDM) and any already-staged pending additive flags before writing `AvailableUpdates`.
+
+### Fixed
+- **Fixed `Win32_EncryptableVolume.DisableKeyProtectors` CIM Parameter Bug:** Replaced the invalid `RebootCount` argument with the official Microsoft Learn MOF parameter name **`DisableCount`** (`@{ DisableCount = [uint32]0 }`) so BitLocker / Windows Home Device Encryption CIM suspension works reliably across all editions and locales.
+- **Fixed `Win32_EncryptableVolume.ConversionStatus` Crash Under `Set-StrictMode -Version 2.0`:** Replaced direct `$encVol.ConversionStatus` property access with official CIM method calls (`Invoke-CimMethod -MethodName 'GetProtectionStatus'` and `'GetConversionStatus'`), and added `$kpRes.ReturnValue -eq 0` validation for `GetKeyProtectors`.
+- **Fixed `UEFICA2023Status = 'PendingReboot'` Detection:** Both audit scripts now treat `PendingReboot` alongside `InProgress` and pending additive bits as `UPDATE STAGED` (`Exit 20`).
+- **Fixed Boot Manager Readiness False Positive:** Removed the unsafe `($has2023 -and $kek2023)` fallback in audit readiness logic so devices with OEM-provisioned 2023 DB/KEK but an un-updated Boot Manager (`0x0100` not applied) are no longer falsely marked `FULLY READY`.
+- **Fixed Stale Historical `Microsoft-Windows-TPM-WMI` Error Alerts:** Blocker events (`1032`, `1795`, `1796`, `1802`, `1803`) older than a newer `Event ID 1808` completion event (or on already-compliant devices) are now displayed as superseded historical events instead of generating false remediation steps.
+- **Hardened `Get-SecureBootUEFI` `.Bytes` Length Checks:** Guarded `SetupMode`, `db`, and `KEK` byte arrays against null/empty returns under `Set-StrictMode -Version 2.0`.
+
 ## [2.0.0] - 2026-11-29
 
 ### Added
 - Full **Windows 10 (`1507`–`22H2` / LTSC / ESU) and Windows 11 (`21H2`–`24H2`, `25H2`, `26H2`)** compatibility across all builds and x86/x64/ARM64 editions, with OS family, edition, `DisplayVersion`/`ReleaseId`, build/UBR, and architecture telemetry, and zero removed/deprecated Windows APIs (`wmic.exe`, PowerShell 2.0, `VBScript`/`MSHTA.exe`, `Get-WmiObject`).
-- Layered official-API compatibility fallbacks across both modular scripts: Secure Boot state (`Confirm-SecureBootUEFI` -> `SecureBoot\State\UEFISecureBootEnabled` -> `PEFirmwareType`), TPM (`Get-Tpm` -> `Win32_Tpm` CIM), BitLocker/Device Encryption (`Get-BitLockerVolume` -> `Win32_EncryptableVolume` -> `manage-bde`), scheduled tasks (`Get-ScheduledTask`/`Start-ScheduledTask` -> `schtasks.exe`), OEM BIOS telemetry (`DeviceAttributes` -> `Win32_BIOS` -> `HKLM\HARDWARE\DESCRIPTION\System\BIOS`), OS version (`DisplayVersion` -> `ReleaseId` -> `[Environment]::OSVersion`), and console host (`WT_SESSION` -> legacy `conhost.exe`).
-- True single-process pure ASCII CRLF `.cmd` + Windows PowerShell 5.1 (`Set-StrictMode -Version 2.0`) polyglot architecture in both `scripts/Check-SecureBoot2023.cmd` and `scripts/Update-SecureBoot.cmd` (zero temporary `.ps1` files).
+- Layered official-API compatibility fallbacks: Secure Boot state (`Confirm-SecureBootUEFI` -> `SecureBoot\State\UEFISecureBootEnabled` -> `PEFirmwareType`), TPM (`Get-Tpm` -> `Win32_Tpm` CIM), BitLocker/Device Encryption (`Get-BitLockerVolume` -> `Win32_EncryptableVolume` -> `manage-bde`), scheduled tasks (`Get-ScheduledTask`/`Start-ScheduledTask` -> `schtasks.exe`), OEM BIOS telemetry (`DeviceAttributes` -> `Win32_BIOS` -> `HKLM\HARDWARE\DESCRIPTION\System\BIOS`), OS version (`DisplayVersion` -> `ReleaseId` -> `[Environment]::OSVersion`), and console host (`WT_SESSION` -> legacy `conhost.exe`).
+- True single-process pure ASCII CRLF `.cmd` + Windows PowerShell 5.1 (`Set-StrictMode -Version 2.0`) polyglot architecture in both scripts (zero temporary `.ps1` files).
 - Session-only console safety restored in `try/finally` with zero registry or power-plan modifications: Win32 `SetThreadExecutionState` anti-sleep guard, Win32 `SetConsoleMode` QuickEdit anti-pause, optional 20-second Windows Terminal switch prompt (default `No`), and PowerShell 5.1-safe `OSC 9;4` progress reporting.
 - Complete 2023 Secure Boot certificate, policy, and firmware telemetry auditing: `Microsoft Corporation UEFI CA 2011`, `Microsoft UEFI CA 2023`, `Microsoft Option ROM UEFI CA 2023`, authoritative `WindowsUEFICA2023Capable` (`0`/`1`/`2`), `AvailableUpdatesPolicy`, `BucketConfidenceLevel` / `BucketId`, `DeviceAttributes` OEM BIOS version/date, `WinCsFlags.exe` presence, `UEFICA2023ErrorEvent`, `MicrosoftUpdateManagedOptIn`, and decoded `AvailableUpdates` bitmask inspection (including warnings for irreversible DBX revocation flags).
 - Accurate TPM specification version detection (`TPM 1.2` vs. `TPM 2.0`) via `Win32_Tpm.SpecVersion`, separating UEFI Secure Boot blockers from Windows 11 TPM advisories on Windows 10 devices.
-- Interactive additive-only deployment mode selector in `scripts/Update-SecureBoot.cmd`: **Mode 1 (`0x5944` Full 2023 CA + KEK + 2023 Boot Manager)** and **Mode 2 (`0x0040` DB Only)**, explicitly never setting irreversible DBX revocation flags (`0x0002`, `0x0080`, `0x0200`, `0x0400`).
+- Interactive additive-only deployment mode selector: **Mode 1 (`0x5944` Full 2023 CA + KEK + 2023 Boot Manager)** and **Mode 2 (`0x0040` DB Only)**, explicitly never setting irreversible DBX revocation flags (`0x0002`, `0x0080`, `0x0200`, `0x0400`).
 - Pre-flight BitLocker Recovery Key backup confirmation and same-reboot OEM BIOS/UEFI firmware update guard (including `Win32_PnPEntity` Firmware pending-restart check).
 
 ### Changed
 - Replaced multi-process caret-escaped `powershell.exe -Command` invocations with single-process in-memory scriptblock execution and safe `[char]34` path quoting during UAC/Windows Terminal relaunches.
-- Improved `SecureBootUpdates` payload verification in `scripts/Update-SecureBoot.cmd` to confirm non-DBX 2023 CA `.bin` payloads are staged rather than matching legacy `dbxupdate.bin` alone.
-- Updated `README.md` with a Supported Windows 10 & Windows 11 Versions matrix (all builds `1507`–`26H2`), Compatibility Fallback Layers table, 2026 certificate expiration milestones, `AvailableUpdates` bitmask reference, complete exit code matrix, updated Mermaid flowchart, and verified Microsoft Learn references.
+- Improved `SecureBootUpdates` payload verification to confirm non-DBX 2023 CA `.bin` payloads are staged rather than matching legacy `dbxupdate.bin` alone.
 - Updated `.gitignore` to exclude local scratch directories, notes, and image assets from version control.
 
 ### Fixed
-- Fixed `scripts/Check-SecureBoot2023.cmd` losing its audit exit code after `pause` (`AUDIT_EXIT` is now cleanly returned via `exit /b %AUDIT_EXIT%`).
-- Fixed `Microsoft-Windows-TPM-WMI` event log query bug where Event ID `1801` could mask firmware errors `1795`/`1796`; status events (`1801`, `1808`) and blocker/error events (`1032`, `1795`, `1796`, `1802`, `1803`) are now queried independently.
-- Fixed boot-manager readiness logic in both scripts so `WindowsUEFICA2023Capable = 1` is never falsely treated as fully compliant when `UEFICA2023Status = Updated`.
-- Fixed `Update-SecureBoot.cmd` skip logic for 2023-native devices and partial 2023 enrollments (DB enrolled but KEK 2023 or 2023 Boot Manager still pending).
+- Fixed audit exit code preservation after `pause` (`AUDIT_EXIT` cleanly returned via `exit /b %AUDIT_EXIT%`).
+- Fixed `Microsoft-Windows-TPM-WMI` event log query bug where Event ID `1801` could mask firmware errors `1795`/`1796`; status events (`1801`, `1808`) and blocker/error events (`1032`, `1795`, `1796`, `1802`, `1803`) are queried independently.
 - Removed unused `EnableDelayedExpansion` in CMD headers to prevent path corruption when script folders contain `!`.
 - Replaced `timeout /t 10 /nobreak` with a `Start-Sleep` loop so non-interactive/redirected stdin sessions do not error.
 - Guarded `SecurityCenter2` and CIM single-instance queries against `$null` under `Set-StrictMode -Version 2.0`, and used unsigned 32-bit (`[uint32]`) conversions for `AvailableUpdates` bitmask math.
