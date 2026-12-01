@@ -16,5 +16,12 @@
 .gitattributes text eol=lf
 LICENSE text eol=lf
 
-# GitHub language statistics: the .cmd files are mostly embedded PowerShell
+# GitHub language bar: every toolkit repository is shown as PowerShell.
 *.cmd linguist-language=PowerShell
+*.bat linguist-language=PowerShell
+*.mjs linguist-detectable=false
+*.js linguist-detectable=false
+*.ts linguist-detectable=false
+*.tsx linguist-detectable=false
+*.html linguist-detectable=false
+*.css linguist-detectable=false
