@@ -251,7 +251,7 @@ $ErrorActionPreference = 'Stop'
 # >>> COMPONENT components/shared/Toolkit-SafeHelpers.ps1
 # ============================================================================
 # Component : Toolkit-SafeHelpers
-# Version   : 1.0.0
+# Version   : 1.1.0
 # Requires  : Windows PowerShell 5.1 or PowerShell 7.x, Set-StrictMode 2.0 safe
 # Depends on: nothing
 # Purpose   : Small StrictMode-safe building blocks used by every tool.
@@ -264,6 +264,13 @@ $ErrorActionPreference = 'Stop'
 #               Test-ToolkitAdministrator   - elevated token check
 #               Test-ToolkitInteractiveSession - safe to prompt the user?
 #               Get-ToolkitRegValue         - read one registry value or a default
+#               Get-ToolkitRegistryItem     - all values of a key, 64-bit view (1.1.0)
+#               Test-ToolkitRegistryKey     - key exists, 64-bit view (1.1.0)
+#             1.1.0: a 32-bit PowerShell on 64-bit Windows sees HKLM\SOFTWARE
+#             through WOW6432Node, where CurrentVersion lacks values such as
+#             UBR and InstallDate and the servicing keys do not exist. The two
+#             new functions always read the native (64-bit) view, and
+#             Get-ToolkitRegValue now uses them.
 # Source    : Windows11-EventViewer-Diagnostic v2.5.0 (Common-Helpers.ps1),
 #             and Audit Mode v3.1.0 (Get-RegVal), renamed with the Toolkit-
 #             prefix. Behaviour is unchanged.
@@ -349,6 +356,76 @@ function Test-ToolkitInteractiveSession {
     }
 }
 
+function ConvertTo-ToolkitNativeRegPath {
+    param([string]$Path)
+    $m = [regex]::Match($Path, '^(?i)(HKLM|HKEY_LOCAL_MACHINE|HKCU|HKEY_CURRENT_USER):?\\(.*)$')
+    if (-not $m.Success) { return $null }
+    $hive = [Microsoft.Win32.RegistryHive]::LocalMachine
+    if ($m.Groups[1].Value -match '^(?i)HKCU|HKEY_CURRENT_USER$') { $hive = [Microsoft.Win32.RegistryHive]::CurrentUser }
+    return @($hive, $m.Groups[2].Value.TrimEnd('\'))
+}
+
+function Open-ToolkitNativeRegKey {
+    param([string]$Path)
+    $parts = ConvertTo-ToolkitNativeRegPath -Path $Path
+    if ($null -eq $parts) { return $null }
+    $view = [Microsoft.Win32.RegistryView]::Default
+    if ([Environment]::Is64BitOperatingSystem) { $view = [Microsoft.Win32.RegistryView]::Registry64 }
+    $base = [Microsoft.Win32.RegistryKey]::OpenBaseKey($parts[0], $view)
+    try {
+        return $base.OpenSubKey($parts[1], $false)
+    } finally {
+        $base.Dispose()
+    }
+}
+
+function Test-ToolkitRegistryKey {
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$Path
+    )
+    try {
+        $k = Open-ToolkitNativeRegKey -Path $Path
+        if ($null -eq $k) {
+            if ($null -eq (ConvertTo-ToolkitNativeRegPath -Path $Path)) { return (Test-Path -LiteralPath $Path) }
+            return $false
+        }
+        $k.Dispose()
+        return $true
+    } catch {
+        return (Test-Path -LiteralPath $Path)
+    }
+}
+
+function Get-ToolkitRegistryItem {
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$Path
+    )
+    try {
+        $k = Open-ToolkitNativeRegKey -Path $Path
+        if ($null -eq $k) {
+            if ($null -eq (ConvertTo-ToolkitNativeRegPath -Path $Path)) {
+                return (Get-ItemProperty -LiteralPath $Path -ErrorAction Stop)
+            }
+            return $null
+        }
+        try {
+            $h = [ordered]@{}
+            foreach ($n in $k.GetValueNames()) {
+                $key = $n
+                if ([string]::IsNullOrEmpty($key)) { $key = '(default)' }
+                $h[$key] = $k.GetValue($n, $null, [Microsoft.Win32.RegistryValueOptions]::None)
+            }
+            return [PSCustomObject]$h
+        } finally {
+            $k.Dispose()
+        }
+    } catch {
+        try { return (Get-ItemProperty -LiteralPath $Path -ErrorAction Stop) } catch { return $null }
+    }
+}
+
 function Get-ToolkitRegValue {
     param(
         [Parameter(Mandatory = $true)]
@@ -358,13 +435,9 @@ function Get-ToolkitRegValue {
         [Parameter(Mandatory = $false)]
         $DefaultValue = $null
     )
-    if (-not (Test-Path -LiteralPath $Path)) { return $DefaultValue }
-    try {
-        $item = Get-ItemProperty -LiteralPath $Path -Name $Name -ErrorAction SilentlyContinue
-        return (Get-ToolkitSafeProperty -InputObject $item -PropertyName $Name -DefaultValue $DefaultValue)
-    } catch {
-        return $DefaultValue
-    }
+    $item = Get-ToolkitRegistryItem -Path $Path
+    if ($null -eq $item) { return $DefaultValue }
+    return (Get-ToolkitSafeProperty -InputObject $item -PropertyName $Name -DefaultValue $DefaultValue)
 }
 # <<< COMPONENT components/shared/Toolkit-SafeHelpers.ps1
 
@@ -815,7 +888,7 @@ function Exit-ToolkitSessionGuards {
 # >>> COMPONENT components/shared/Toolkit-Activity.ps1
 # ============================================================================
 # Component : Toolkit-Activity
-# Version   : 1.0.0
+# Version   : 1.0.1
 # Requires  : Windows PowerShell 5.1 or PowerShell 7.x, Set-StrictMode 2.0 safe
 # Depends on: optional console/Toolkit-SessionGuards.ps1 (Set-ToolkitTaskbarProgress,
 #             used for the Windows Terminal tab/taskbar indicator when loaded)
@@ -839,7 +912,7 @@ function Exit-ToolkitSessionGuards {
 #                               thread is blocked in a long cmdlet or exe.
 #               4. Taskbar      Windows Terminal tab/taskbar progress (OSC 9;4):
 #                               percent when known, indeterminate otherwise,
-#                               paused (yellow) while waiting for input.
+#                               warning state (yellow) while waiting for input.
 #
 #   Start-ToolkitActivity            -Name <tool> [-TotalSteps <n>] [-NoHeartbeat]
 #   Set-ToolkitActivityStep          -Step <n> -Label <text> [-Percent <0-100>]
@@ -1088,7 +1161,10 @@ function Write-ToolkitActivityStatus {
     if ($st.Waiting) { $line += '  (waiting for input)' }
 
     $width = 79
-    try { $width = [Math]::Max(20, [Console]::WindowWidth - 1) } catch {}
+    try {
+        $ww = [int][Console]::WindowWidth
+        if ($ww -gt 20) { $width = $ww - 1 }
+    } catch {}
     if ($line.Length -gt $width) { $line = $line.Substring(0, $width) }
     $pad = [Math]::Max($line.Length, $script:ToolkitActivityLineWidth)
     try {
@@ -1399,9 +1475,10 @@ function Invoke-ToolkitProcessWithActivity {
 # >>> COMPONENT components/shared/Toolkit-Confirm.ps1
 # ============================================================================
 # Component : Toolkit-Confirm
-# Version   : 1.0.0
+# Version   : 1.0.1
 # Requires  : Windows PowerShell 5.1 or PowerShell 7.x, Set-StrictMode 2.0 safe
-# Depends on: nothing (self-contained)
+# Depends on: optional console/Toolkit-Activity.ps1 (title and taskbar show
+#             WAITING FOR INPUT while the prompt is open)
 # Purpose   : Typed-word confirmation for actions that could cause problems on
 #             the system (repairs, reboots, policy or firmware changes, Sysprep,
 #             BitLocker suspension). The operator must type a caller-chosen word
@@ -1493,6 +1570,22 @@ function Read-ToolkitTypedConfirmation {
     }
     Write-Host $rule -ForegroundColor Yellow
 
+    $waitCmd = Get-Command -Name Set-ToolkitActivityWaiting -CommandType Function -ErrorAction SilentlyContinue
+    if ($null -ne $waitCmd) { try { Set-ToolkitActivityWaiting -Waiting $true } catch {} }
+    try {
+        return (Read-ToolkitConfirmAttempts -WordUpper $wordUpper -Prompt $Prompt -TimeoutSeconds $TimeoutSeconds -MaxAttempts $MaxAttempts)
+    } finally {
+        if ($null -ne $waitCmd) { try { Set-ToolkitActivityWaiting -Waiting $false } catch {} }
+    }
+}
+
+function Read-ToolkitConfirmAttempts {
+    param(
+        [string]$WordUpper,
+        [string]$Prompt,
+        [int]$TimeoutSeconds,
+        [int]$MaxAttempts
+    )
     $attempt = 0
     while ($attempt -lt $MaxAttempts) {
         $attempt++
@@ -1588,10 +1681,10 @@ function Read-ToolkitConfirmLine {
 #               Test-ToolkitFreeMemory  - compare with a minimum (and optional
 #                                         recommended) value and print one line
 #
-# Data source: Win32_OperatingSystem (FreePhysicalMemory = memory available to
-# programs, which includes the standby cache; TotalVisibleMemorySize; and
-# FreeVirtualMemory = commit still available). Values are reported by WMI in
-# KB. Fallbacks: Get-WmiObject (Windows PowerShell 5.1) and
+# Data source: Win32_OperatingSystem (FreePhysicalMemory = physical memory
+# "currently unused and available", TotalVisibleMemorySize, and
+# FreeVirtualMemory = virtual memory currently unused and available). WMI
+# reports all three in kilobytes. Fallbacks: Get-WmiObject (Windows PowerShell 5.1) and
 # Microsoft.VisualBasic.Devices.ComputerInfo.
 #
 # Thresholds are per tool. The values in README.md are toolkit guidance from
