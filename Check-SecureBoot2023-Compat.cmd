@@ -1,6 +1,6 @@
 @echo off
 setlocal EnableExtensions DisableDelayedExpansion
-:: Version : 4.3.0
+:: Version : 4.3.1
 :: Target  : Windows 10 1507-22H2 / LTSC / ESU and Windows 11 21H2-24H2 (builds 10240-26199)
 :: Role    : Secure Boot 2023 readiness audit, compatibility track (read-only)
 :: Runtime : Windows PowerShell 5.1 (TOOL_PS5_ONLY=1)
@@ -9,8 +9,8 @@ setlocal EnableExtensions DisableDelayedExpansion
 ::           node tools/sync-components.mjs. Edit components\, not this file.
 :: ---- TOOL CONFIG (read by the shared launcher block below) ---------------
 set "TOOL_NAME=Secure Boot 2023 Readiness Audit - Windows 10 and Windows 11 24H2 and older"
-set "TOOL_VERSION=4.3.0"
-set "TOOL_TITLE=Secure Boot 2023 Audit - Windows 10 / 11 24H2 and older (v4.3.0)"
+set "TOOL_VERSION=4.3.1"
+set "TOOL_TITLE=Secure Boot 2023 Audit - Windows 10 / 11 24H2 and older (v4.3.1)"
 set "TOOL_ADMIN_REASON=Administrator rights are needed to read UEFI variables, BitLocker, TPM"
 set "TOOL_ADMIN_REASON2=and event logs. Nothing is changed."
 set "TOOL_UAC_DEFAULT=Y"
@@ -169,13 +169,17 @@ if not "%ERRORLEVEL%"=="1" (
   "Set-StrictMode -Version 2.0; $sp = $env:SCRIPT_PATH; if ([string]::IsNullOrWhiteSpace($sp) -or -not (Test-Path -LiteralPath $sp) -or $sp.IndexOf([char]34) -ge 0) { exit 1 }; $q = [char]34; $inner = $q + $sp + $q + $env:TK_FWD;" ^
   "if ($env:TOOLKIT_SKIP_WT_PROMPT -eq '1') { $inner += ' /NoWT' }; if (-not [string]::IsNullOrEmpty($env:TOOLKIT_POSITIONAL1)) { $inner += ' ' + $q + $env:TOOLKIT_POSITIONAL1 + $q + $env:TOOLKIT_POSITIONAL_REST };" ^
   "$cmdExe = Join-Path ([Environment]::SystemDirectory) 'cmd.exe';" ^
-  "try { Start-Process -FilePath $cmdExe -ArgumentList ('/d /c ' + $q + $inner + $q) -WorkingDirectory ([Environment]::SystemDirectory) -Verb RunAs -ErrorAction Stop } catch { exit 1 }"
-if not "%ERRORLEVEL%"=="0" (
+  "try { $p = Start-Process -FilePath $cmdExe -ArgumentList ('/d /c ' + $q + $inner + $q) -WorkingDirectory ([Environment]::SystemDirectory) -Verb RunAs -PassThru -ErrorAction Stop } catch { exit 1223 };" ^
+  "if ($null -eq $p) { exit 0 }; try { $null = $p.Handle; Write-Host '[INFO] Running in the elevated window. This window closes when it finishes.'; $p.WaitForExit(); $c = $p.ExitCode } catch { $c = 0 }; if ($null -eq $c -or [int]$c -eq 1223) { $c = 1 }; exit [int]$c"
+set "TK_ELEV_EXIT=%ERRORLEVEL%"
+if "%TK_ELEV_EXIT%"=="1223" (
     echo [ERROR] UAC elevation was cancelled, unavailable, or failed.
     pause
     exit /b 1
 )
-exit /b 0
+:: The elevated window's exit code (0 when it handed off to Windows Terminal; see README)
+if "%TK_ELEV_EXIT%"=="-1073741510" set "TK_ELEV_EXIT=1"
+exit /b %TK_ELEV_EXIT%
 
 :TK_ADMIN_OK
 :: 2. WINDOWS TERMINAL HANDOFF (keeps elevation; /NoWT or /NonInteractive skip it)
@@ -204,6 +208,7 @@ call :TOOL_ADAPTER
 if not exist "%PS_EXE%" set "PS_EXE=%PS5_EXE%"
 "%PS_EXE%" -NoProfile -ExecutionPolicy Bypass -Command ^
   "if ($ExecutionContext.SessionState.LanguageMode -ne 'FullLanguage') { Write-Host ('[ERROR] PowerShell is running in ' + $ExecutionContext.SessionState.LanguageMode + ' mode (an AppLocker or Windows Defender Application Control policy). This tool needs FullLanguage mode; ask the administrator of this PC to allow it.') -ForegroundColor Red; exit 1 };" ^
+  "try { $tp = [System.IO.Path]::GetTempPath(); $old = [DateTime]::Now.AddDays(-1); foreach ($pat in @('tk_paused_*.tmp', 'tk_replay_*.txt', 'tk_proc_*.out', 'tk_proc_*.err')) { foreach ($f in [System.IO.Directory]::GetFiles($tp, $pat)) { if ([System.IO.File]::GetLastWriteTime($f) -lt $old) { try { [System.IO.File]::Delete($f) } catch {} } } } } catch {};" ^
   "$global:TOOLKIT_EXIT_CODE = $null; try { if (-not [string]::IsNullOrWhiteSpace($env:TOOL_TITLE)) { $Host.UI.RawUI.WindowTitle = $env:TOOL_TITLE } } catch {}; $p = $env:SCRIPT_PATH;" ^
   "$lines = [System.IO.File]::ReadAllLines($p, [System.Text.Encoding]::ASCII); $m = '#' + '===PS1_START==='; $idx = [Array]::IndexOf($lines, $m);" ^
   "if ($idx -lt 0) { [Console]::Error.WriteLine('[ERROR] Embedded payload marker not found.'); exit 1 }; $code = ($lines[($idx + 1)..($lines.Length - 1)] -join [Environment]::NewLine);" ^
@@ -1371,7 +1376,7 @@ function Exit-ToolkitSessionGuards {
 # >>> COMPONENT components/shared/Toolkit-Activity.ps1
 # ============================================================================
 # Component : Toolkit-Activity
-# Version   : 1.0.2
+# Version   : 1.0.3
 # Requires  : Windows PowerShell 5.1 or PowerShell 7.x, Set-StrictMode 2.0 safe
 # Depends on: optional console/Toolkit-SessionGuards.ps1 (Set-ToolkitTaskbarProgress,
 #             used for the Windows Terminal tab/taskbar indicator when loaded)
@@ -1934,6 +1939,11 @@ function Invoke-ToolkitProcessWithActivity {
     } finally {
         Clear-ToolkitActivityStatus
         if ($null -ne $fs) { try { $fs.Dispose() } catch {} }
+        # Ctrl+C reaches the program too; give it a moment to exit, so its redirected
+        # output files are no longer open and can be deleted below.
+        if ($null -ne $proc -and -not $proc.HasExited) {
+            try { [void]$proc.WaitForExit(3000) } catch {}
+        }
         if ($null -ne $proc -and -not $proc.HasExited) {
             Write-Host ('[WARN] ' + $Label + ' is still running in the background (process id ' + $proc.Id + '). Let it finish before running repairs again.') -ForegroundColor Yellow
         }
@@ -2298,7 +2308,7 @@ function Stop-ToolkitLog {
 # >>> COMPONENT components/SecureBoot-Common.ps1
 # ============================================================================
 # Component : SecureBoot-Common
-# Version   : 4.3.0
+# Version   : 4.3.1
 # Requires  : Windows PowerShell 5.1, Set-StrictMode 2.0 safe
 # Depends on: components/shared/Toolkit-SafeHelpers.ps1, Toolkit-SessionGuards.ps1,
 #             Toolkit-Activity.ps1
@@ -2670,7 +2680,7 @@ function Write-SbBanner {
 # >>> COMPONENT components/SecureBoot-Audit.ps1
 # ============================================================================
 # Component : SecureBoot-Audit
-# Version   : 4.3.0
+# Version   : 4.3.1
 # Requires  : Windows PowerShell 5.1, Set-StrictMode 2.0 safe
 # Depends on: SecureBoot-Common.ps1, components/shared/Toolkit-SafeHelpers.ps1
 # Purpose   : Read-only Secure Boot 2023 readiness audit: UEFI and Secure Boot
@@ -3149,7 +3159,7 @@ function Invoke-SecureBootAudit {
 # >>> COMPONENT components/SecureBoot-Entry.ps1
 # ============================================================================
 # Component : SecureBoot-Entry
-# Version   : 4.3.0
+# Version   : 4.3.1
 # Requires  : Windows PowerShell 5.1, Set-StrictMode 2.0 safe
 # Depends on: every other component embedded in the launcher
 # Purpose   : One entry point for all four Secure Boot launchers. It sets the
