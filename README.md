@@ -2,7 +2,7 @@
 
 ![OS](https://img.shields.io/badge/OS-Windows%2010%20%7C%20Windows%2011-0078D4?logo=windows)
 ![PowerShell](https://img.shields.io/badge/Windows%20PowerShell-5.1-5391FE?logo=powershell)
-![Release](https://img.shields.io/badge/Release-v4.3.0-blue)
+![Release](https://img.shields.io/badge/Release-v4.3.1-blue)
 ![License](https://img.shields.io/badge/License-MIT-green)
 
 Check whether a Windows PC is ready for the Microsoft Secure Boot 2023 certificates
@@ -122,6 +122,14 @@ declined), `2` blocked, `3` and up tool-specific.
 | `11` | Wrong script for this Windows version | Wrong script for this Windows version | |
 | `12` | | Secure-Boot-Update task disabled | |
 | `20` | Update staged, restart needed | | |
+
+When the script was started without Administrator rights and you accept the UAC prompt,
+the first window waits for the elevated window and ends with the same exit code (Ctrl+C in
+the elevated window gives `1`). If the elevated window hands the run to Windows Terminal,
+that code cannot be read and the first window ends with `0`; add `/NoWT` when a script or
+scheduled task needs the real code. Each run also deletes the toolkit's own temporary files
+in `%TEMP%` (`tk_paused_*`, `tk_replay_*`, `tk_proc_*`) that are more than a day old, which
+Ctrl+C followed by "Terminate batch job (Y/N)? Y" can leave behind.
 
 ---
 
