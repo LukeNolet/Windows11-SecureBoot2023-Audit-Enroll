@@ -32,8 +32,8 @@ source of truth. Anything in a web app, an AI Studio project or a chat is a copy
 | --- | --- | --- |
 | `Check-SecureBoot2023.cmd` | Audit, Windows 11 25H2 and newer (build 26200+) | No |
 | `Check-SecureBoot2023-Compat.cmd` | Audit, Windows 10 and Windows 11 24H2 and older | No |
-| `Update-SecureBoot.cmd` | Enrollment, Windows 11 25H2 and newer | Yes, after the operator types `APPLY` |
-| `Update-SecureBoot-Compat.cmd` | Enrollment, Windows 10 and Windows 11 24H2 and older | Yes, after the operator types `APPLY` |
+| `Update-SecureBoot.cmd` | Enrollment, Windows 11 25H2 and newer | Yes, after the operator types `APPLY` (and `SUSPEND` when BitLocker is on) |
+| `Update-SecureBoot-Compat.cmd` | Enrollment, Windows 10 and Windows 11 24H2 and older | Yes, after the operator types `APPLY` (and `SUSPEND` when BitLocker is on) |
 | `legacy-bios\Check-LegacyBios-UefiReadiness.cmd` | Legacy BIOS (CSM) to UEFI readiness, runs `mbr2gpt /validate` only | No |
 | `components\*.ps1` | The PowerShell source embedded into the `.cmd` files | |
 | `components\shared\*.ps1` | Verbatim copies of shared toolkit components | |
@@ -60,8 +60,10 @@ different fallbacks. Do not merge them into one file.
 ## Facts that must stay exactly as they are
 
 - Track boundary: build 26200. Wrong track exits `11` and names the right script.
-- Typed confirmation word: `APPLY`, through `Read-ToolkitTypedConfirmation`. Nothing is
-  changed before it. Do not replace it with Y/N or make it optional.
+- Typed confirmation words, all through `Read-ToolkitTypedConfirmation`: `APPLY` before
+  any change; `SUSPEND` after it when BitLocker must be suspended; `CONTINUE` to go on
+  despite battery power, an unknown power source or an unknown BitLocker state. Nothing
+  is changed before `APPLY`. Do not replace them with Y/N or make them optional.
 - Enrollment values: Mode 1 `0x5944`, Mode 2 `0x0040`. The scripts never set the
   revocation bits `0x0002`, `0x0080`, `0x0200`, `0x0400`.
 - BitLocker suspension choice: 2 restarts (recommended, resumes on its own) or until

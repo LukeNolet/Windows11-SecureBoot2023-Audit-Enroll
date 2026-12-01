@@ -1,5 +1,5 @@
 {
   "name": "Secure Boot 2023 Toolkit",
-  "description": "Interactive verification workbench, bitmask and error decoder, pre-flight gate simulator, and live script inspector for the Windows 10 & Windows 11 UEFI Secure Boot 2023 Toolkit (v4.1.0).",
+  "description": "Interactive verification workbench, bitmask and error decoder, pre-flight gate simulator, and live script inspector for the Windows 10 & Windows 11 UEFI Secure Boot 2023 Toolkit (v4.2.0).",
   "requestFramePermissions": []
 }

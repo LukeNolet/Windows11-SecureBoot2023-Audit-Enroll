@@ -721,8 +721,8 @@ export function simulateEnrollmentGates(s: GateScenario): GateSimulationResult {
       s.bitLockerState === 'off'
         ? 'BitLocker / Device Encryption is already OFF or SUSPENDED.'
         : s.bitLockerState === 'active-rc2'
-          ? 'Recovery key backup confirmed; suspended via DisableCount=2 / -rc 2 (auto-resumes after 2 reboots).'
-          : 'Recovery key backup confirmed; suspended via DisableCount=0 / -rc 0 (manual re-enable required).',
+          ? 'Recovery key backup confirmed and SUSPEND typed after APPLY; suspended via DisableCount=2 / -rc 2 (auto-resumes after 2 reboots).'
+          : 'Recovery key backup confirmed and SUSPEND typed after APPLY; suspended via DisableCount=0 / -rc 0 (manual re-enable required).',
   });
 
   // Check 7/7 (Staging)

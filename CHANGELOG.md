@@ -7,6 +7,35 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [4.2.0] - 2026-12-01
+
+### Changed
+- **BitLocker suspension has its own typed word, `SUSPEND`.** After `APPLY`, the update
+  scripts now ask for `SUSPEND` before they suspend BitLocker on the system drive.
+  `SUSPEND` is the standard word for BitLocker suspension in the shared components, and
+  until now no tool used it: `APPLY` covered the registry change and the suspension
+  together. Anything other than `SUSPEND` cancels with exit `6` and nothing is changed.
+- **Warnings use `CONTINUE`, not Y/N.** An unknown power source and an unknown BitLocker
+  state now ask for the typed word `CONTINUE`, the same as battery power already did.
+  The remaining Y/N questions are factual acknowledgements (recovery key backed up, no
+  firmware update queued), not risky steps.
+- The `APPLY` prompt no longer sets the "waiting for input" state twice;
+  `Read-ToolkitTypedConfirmation` already does it (Toolkit-Confirm 1.0.1).
+- README: quick start, "What the update script changes", exit codes `2` and `6` and the
+  unattended note describe `SUSPEND` and the new `CONTINUE` prompts. GEMINI.md lists all
+  three words. The web viewer's gate simulator mentions `SUSPEND`.
+
+### Added
+- README Sources: Microsoft Learn "Security identifiers", used by the web viewer's
+  reference list and by the launcher's administrator check.
+- `tools/check-shared-drift.mjs` from Powershell-sub-components 1.3.4, run by the
+  updated `verify-toolkit.yml`: every shared file must match the shared repository.
+
+### Fixed
+- `tools/sync-components.mjs` was missing its "Source of truth" header lines compared
+  with the shared repository; copied again unchanged. `.gitattributes` replaced with the
+  shared copy (adds the language-bar comment).
+
 ## [4.1.0] - 2026-12-01
 
 ### Changed

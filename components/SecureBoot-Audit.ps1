@@ -1,6 +1,6 @@
 # ============================================================================
 # Component : SecureBoot-Audit
-# Version   : 4.1.0
+# Version   : 4.2.0
 # Requires  : Windows PowerShell 5.1, Set-StrictMode 2.0 safe
 # Depends on: SecureBoot-Common.ps1, components/shared/Toolkit-SafeHelpers.ps1
 # Purpose   : Read-only Secure Boot 2023 readiness audit: UEFI and Secure Boot

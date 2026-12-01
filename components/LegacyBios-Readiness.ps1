@@ -1,6 +1,6 @@
 # ============================================================================
 # Component : LegacyBios-Readiness
-# Version   : 4.1.0
+# Version   : 4.2.0
 # Requires  : Windows PowerShell 5.1, Set-StrictMode 2.0 safe
 # Depends on: SecureBoot-Common.ps1, components/shared/Toolkit-SafeHelpers.ps1,
 #             Toolkit-Activity.ps1 (Invoke-ToolkitProcessWithActivity)

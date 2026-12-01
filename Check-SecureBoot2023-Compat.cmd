@@ -1,6 +1,6 @@
 @echo off
 setlocal EnableExtensions DisableDelayedExpansion
-:: Version : 4.1.0
+:: Version : 4.2.0
 :: Target  : Windows 10 1507-22H2 / LTSC / ESU and Windows 11 21H2-24H2 (builds 10240-26199)
 :: Role    : Secure Boot 2023 readiness audit, compatibility track (read-only)
 :: Runtime : Windows PowerShell 5.1 (TOOL_PS5_ONLY=1)
@@ -9,8 +9,8 @@ setlocal EnableExtensions DisableDelayedExpansion
 ::           node tools/sync-components.mjs. Edit components\, not this file.
 :: ---- TOOL CONFIG (read by the shared launcher block below) ---------------
 set "TOOL_NAME=Secure Boot 2023 Readiness Audit - Windows 10 and Windows 11 24H2 and older"
-set "TOOL_VERSION=4.1.0"
-set "TOOL_TITLE=Secure Boot 2023 Audit - Windows 10 / 11 24H2 and older (v4.1.0)"
+set "TOOL_VERSION=4.2.0"
+set "TOOL_TITLE=Secure Boot 2023 Audit - Windows 10 / 11 24H2 and older (v4.2.0)"
 set "TOOL_ADMIN_REASON=Administrator rights are needed to read UEFI variables, BitLocker, TPM"
 set "TOOL_ADMIN_REASON2=and event logs. Nothing is changed."
 set "TOOL_UAC_DEFAULT=Y"
@@ -2229,7 +2229,7 @@ function Stop-ToolkitLog {
 # >>> COMPONENT components/SecureBoot-Common.ps1
 # ============================================================================
 # Component : SecureBoot-Common
-# Version   : 4.1.0
+# Version   : 4.2.0
 # Requires  : Windows PowerShell 5.1, Set-StrictMode 2.0 safe
 # Depends on: components/shared/Toolkit-SafeHelpers.ps1, Toolkit-SessionGuards.ps1,
 #             Toolkit-Activity.ps1
@@ -2596,7 +2596,7 @@ function Write-SbBanner {
 # >>> COMPONENT components/SecureBoot-Audit.ps1
 # ============================================================================
 # Component : SecureBoot-Audit
-# Version   : 4.1.0
+# Version   : 4.2.0
 # Requires  : Windows PowerShell 5.1, Set-StrictMode 2.0 safe
 # Depends on: SecureBoot-Common.ps1, components/shared/Toolkit-SafeHelpers.ps1
 # Purpose   : Read-only Secure Boot 2023 readiness audit: UEFI and Secure Boot
@@ -3056,7 +3056,7 @@ function Invoke-SecureBootAudit {
 # >>> COMPONENT components/SecureBoot-Entry.ps1
 # ============================================================================
 # Component : SecureBoot-Entry
-# Version   : 4.1.0
+# Version   : 4.2.0
 # Requires  : Windows PowerShell 5.1, Set-StrictMode 2.0 safe
 # Depends on: every other component embedded in the launcher
 # Purpose   : One entry point for all four Secure Boot launchers. It sets the

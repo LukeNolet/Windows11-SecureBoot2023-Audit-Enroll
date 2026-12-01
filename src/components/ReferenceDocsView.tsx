@@ -53,7 +53,7 @@ export function ReferenceDocsView({ docs, loading }: ReferenceDocsViewProps) {
       <div className="flex flex-col gap-1">
         <h1 className="text-2xl font-bold tracking-tight text-slate-900">Reference &amp; Changelog</h1>
         <p className="text-sm text-slate-600">
-          Complete exit code contract, Compatibility track fallback chain, official Microsoft Learn references, and live v4.1.0 release notes.
+          Complete exit code contract, Compatibility track fallback chain, official Microsoft Learn references, and live v4.2.0 release notes.
         </p>
       </div>
 
@@ -109,10 +109,10 @@ export function ReferenceDocsView({ docs, loading }: ReferenceDocsViewProps) {
         </div>
       </section>
 
-      {/* Live v4.1.0 Changelog + Official Microsoft Learn References */}
+      {/* Live v4.2.0 Changelog + Official Microsoft Learn References */}
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
         <section className="xl:col-span-7 bg-white border border-slate-200 rounded-lg p-6 space-y-3">
-          <h2 className="text-base font-semibold text-slate-900">CHANGELOG.md (v4.1.0)</h2>
+          <h2 className="text-base font-semibold text-slate-900">CHANGELOG.md (v4.2.0)</h2>
           {loading ? (
             <div className="h-48 bg-slate-100 rounded animate-pulse" />
           ) : (

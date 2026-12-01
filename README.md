@@ -2,7 +2,7 @@
 
 ![OS](https://img.shields.io/badge/OS-Windows%2010%20%7C%20Windows%2011-0078D4?logo=windows)
 ![PowerShell](https://img.shields.io/badge/Windows%20PowerShell-5.1-5391FE?logo=powershell)
-![Release](https://img.shields.io/badge/Release-v4.1.0-blue)
+![Release](https://img.shields.io/badge/Release-v4.2.0-blue)
 ![License](https://img.shields.io/badge/License-MIT-green)
 
 Check whether a Windows PC is ready for the Microsoft Secure Boot 2023 certificates
@@ -55,10 +55,11 @@ certificate.
 3. If it says **ACTION NEEDED** (exit `10`) or **PARTIAL**, before installing:
    * Back up the BitLocker recovery key (Microsoft account, Entra ID, Active Directory or a printed copy).
    * Make sure no firmware (BIOS/UEFI) update is waiting for the next restart.
-   * Plug the PC into mains power. On battery the update script asks you to type
-     **`CONTINUE`** before it goes on.
+   * Plug the PC into mains power. On battery, or when the power source cannot be
+     read, the update script asks you to type **`CONTINUE`** before it goes on.
 4. Run the matching **update** script. It runs read-only checks first, shows exactly
-   what it will change, and only continues when you type **`APPLY`**.
+   what it will change, and only continues when you type **`APPLY`**. If BitLocker is
+   on, it then asks you to type **`SUSPEND`** before it suspends BitLocker.
 5. Restart (a full restart, not shut down). Some PCs need two restarts.
 6. Run the check script again. If you chose to suspend BitLocker until re-enabled,
    turn it back on with `manage-bde -protectors -enable %SystemDrive%`.
@@ -69,10 +70,12 @@ Exit `20` from the check means an update is already staged and waits for a resta
 
 ## What the update script changes
 
-Nothing is changed until you type `APPLY`. After that it:
+Nothing is changed until you type `APPLY`, and BitLocker is not touched until you also
+type `SUSPEND`. After that it:
 
 1. Suspends BitLocker on the system drive if it is on (you choose: for 2 restarts, which
-   resumes on its own, or until you re-enable it).
+   resumes on its own, or until you re-enable it). If the BitLocker state cannot be read,
+   it asks for `CONTINUE` instead and suspends nothing.
 2. Adds the chosen bits to `HKLM\SYSTEM\CurrentControlSet\Control\SecureBoot\AvailableUpdates`.
 3. Starts the `\Microsoft\Windows\PI\Secure-Boot-Update` scheduled task.
 
@@ -107,11 +110,11 @@ declined), `2` blocked, `3` and up tool-specific.
 | :--- | :--- | :--- | :--- |
 | `0` | Fully ready | Staged, or already up to date, or `/NonInteractive` pre-flight finished | Ready to convert, or already UEFI |
 | `1` | Error (for example the `db` variable could not be read) | Error | Error |
-| `2` | | BitLocker backup or suspension declined or failed | Blocker found (mbr2gpt validation failed) |
+| `2` | | BitLocker backup declined, unknown BitLocker state not confirmed, or suspension failed | Blocker found (mbr2gpt validation failed) |
 | `3` | Legacy BIOS (CSM) boot mode | Legacy BIOS (CSM) boot mode | |
 | `4` | Secure Boot off, or firmware in Setup Mode | Secure Boot off | |
 | `5` | | Restart or firmware update pending | |
-| `6` | | Cancelled (mode, power or `APPLY` prompt) | |
+| `6` | | Cancelled (mode, power, `APPLY` or `SUSPEND` prompt) | |
 | `7` | | Registry write blocked (permissions or security software) | |
 | `8` | | Firmware in Setup Mode (restore factory keys) | |
 | `9` | | Scheduled task or 2023 update files missing (install Windows updates) | |
@@ -158,8 +161,10 @@ The script never converts the disk itself.
 * **Memory check:** a warning is shown if less than 256 MB of RAM is free (512 MB
   recommended). The script still runs.
 * **Unattended approval:** set `TOOLKIT_CONFIRM=APPLY` before starting the update script
-  to pre-approve the typed confirmation in an automated run. This never also accepts the
-  battery warning, which needs its own word (`CONTINUE`).
+  to pre-approve the typed confirmation in an automated run. It approves only that one
+  word: the BitLocker suspension (`SUSPEND`) and the power or BitLocker warnings
+  (`CONTINUE`) still need someone at the keyboard, so an unattended run cancels there.
+  `/NonInteractive` stops after the read-only checks and changes nothing.
 
 ---
 
@@ -198,6 +203,7 @@ The script never converts the disk itself.
 - [Get-Tpm](https://learn.microsoft.com/en-us/powershell/module/trustedplatformmodule/get-tpm) - Microsoft Learn: TPM readiness.
 - [Win32_Tpm class](https://learn.microsoft.com/en-us/windows/win32/secprov/win32-tpm) - Microsoft Learn: TPM version.
 - [What's new in Windows 11, version 25H2](https://learn.microsoft.com/en-us/windows/whats-new/whats-new-windows-11-version-25h2) - Microsoft Learn: build 26200 boundary between the main and compatibility scripts.
+- [Security identifiers](https://learn.microsoft.com/en-us/windows-server/identity/ad-ds/manage/understand-security-identifiers) - Microsoft Learn: the High and System mandatory level SIDs (`S-1-16-12288`, `S-1-16-16384`) that the shared launcher checks for administrator rights.
 
 ## License
 
