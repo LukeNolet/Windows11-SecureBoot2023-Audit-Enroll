@@ -49,7 +49,7 @@ Microsoft's original 2011 Secure Boot certificates expire in two waves:
 
 ## Key Capabilities (Both Standalone Tracks)
 
-* **Hardened Administrator Detection & Signed UAC Elevation (`Sysnative`-Aware):** Uses `%SYS_DIR%\fltmc.exe` with `%SYS_DIR%\whoami.exe /groups` (`S-1-5-16-12288` High Mandatory Level SID) fallback — works reliably even when the Windows Server (`LanmanServer`) service is stopped. Prompts `[Y/N]` (60-second timeout defaulting to `No`) and elevates Microsoft-signed `System32\cmd.exe /d /c call` via `[System.IO.Path]::GetDirectoryName` (literal-path safe for spaces, parentheses, `&`, `!`, and `[ ]`).
+* **Hardened Administrator Detection & Signed UAC Elevation (`Sysnative`-Aware):** Uses `%SYS_DIR%\fltmc.exe` with `%SYS_DIR%\whoami.exe /groups` (`S-1-16-12288` High Mandatory Level SID) fallback — works reliably even when the Windows Server (`LanmanServer`) service is stopped. Prompts `[Y/N]` (60-second timeout defaulting to `No`) and elevates Microsoft-signed `System32\cmd.exe /d /c call` via `[System.IO.Path]::GetDirectoryName` (literal-path safe for spaces, parentheses, `&`, `!`, and `[ ]`).
 * **Automatic Windows Terminal Launch:** Once elevated, automatically opens a dedicated elevated Windows Terminal window (`wt.exe -w new new-tab --title ... -- cmd.exe /d /c call ...`) when Windows Terminal is installed and `$env:WT_SESSION` is not already active, escaping `;` in paths and guarding against relaunch loops via `SB_WT_LAUNCHED=1`. Falls back seamlessly to `conhost.exe` if `wt.exe` is unavailable.
 * **Session-Only Console Safety & Key-Flushed Exit Wait (Restored in `try/finally`):** Zero registry or power-plan modifications. Uses Win32 `SetThreadExecutionState` (anti-sleep), Win32 `SetConsoleMode` (`ENABLE_EXTENDED_FLAGS` without `ENABLE_QUICK_EDIT_MODE` to prevent accidental click-pause), PowerShell 5.1-safe `OSC 9;4` progress indicators inside Windows Terminal, and a **250 ms key-buffer flush + explicit `ENTER` / `ESC` exit wait** (automatically skipped if stdin is redirected) so stray keystrokes never dismiss the verdict prematurely.
 * **Read-Only Pre-Flight Gates Before Touching BitLocker (Checks 1–5):** Both enrollment scripts verify UEFI Secure Boot / `SetupMode`, existing 2023 compliance (`[SKIP]`), scheduled task & non-DBX `.bin` payloads, pending OS/BIOS restarts (`ConfigManagerErrorCode = 14`), Deployment Mode selection, and `Win32_Battery` AC power verification *before* prompting to suspend BitLocker — preventing unnecessary BitLocker suspension on blocked, battery-aborted, or already-compliant systems.
@@ -68,7 +68,7 @@ The Compatibility Standalone track (`24H2` and older / Windows 10) retains tiere
 
 | Capability | Layer 1 (Primary) | Layer 2 (Fallback) | Layer 3 / Safe Degradation |
 | :--- | :--- | :--- | :--- |
-| **Administrator Check** | `%SYS_DIR%\fltmc.exe` | `%SYS_DIR%\whoami.exe /groups` (`S-1-5-16-12288`) | Prompted signed `cmd.exe /d /c call` UAC elevation (`60s`, default `No`) |
+| **Administrator Check** | `%SYS_DIR%\fltmc.exe` | `%SYS_DIR%\whoami.exe /groups` (`S-1-16-12288`) | Prompted signed `cmd.exe /d /c call` UAC elevation (`60s`, default `No`) |
 | **OS Version & Build** | `CurrentVersion\DisplayVersion` (Win10 `20H2+` / Win11) | `CurrentVersion\ReleaseId` (Win10 `1507`–`2004`) | `[Environment]::OSVersion.Version.Build` + `1507` / build-to-family normalization |
 | **Secure Boot State** | `Confirm-SecureBootUEFI` (`SecureBoot` module) | `HKLM\...\SecureBoot\State\UEFISecureBootEnabled` | `HKLM\...\Control\PEFirmwareType` (`2` = UEFI) -> Legacy BIOS blocker (`Exit 1`/`3`) |
 | **TPM 1.2 vs. TPM 2.0** | `Get-Tpm` + `Win32_Tpm.SpecVersion` (CIM) | `Win32_Tpm` (`IsEnabled/IsActivated_InitialValue`) | Advisory only on Windows 10 (never mislabels TPM 1.2 as 2.0 or blocks Win10 Secure Boot updates) |
@@ -129,7 +129,7 @@ Located at `HKLM\SYSTEM\CurrentControlSet\Control\SecureBoot\AvailableUpdates` (
 
 | Prompt / Condition | Timeout | Default | Exit Code / Behavior |
 | :--- | :--- | :--- | :--- |
-| **UAC Elevation Prompt (All Scripts)** | `60s` | `No` | Verified via `fltmc.exe` + `whoami /groups` (`S-1-5-16-12288`); aborts cleanly with exit code `1` if declined or timed out. |
+| **UAC Elevation Prompt (All Scripts)** | `60s` | `No` | Verified via `fltmc.exe` + `whoami /groups` (`S-1-16-12288`); aborts cleanly with exit code `1` if declined or timed out. |
 | **Windows Terminal Auto-Launch (All Scripts)** | Automatic | Auto | Automatically switches to elevated Windows Terminal (`-w new`) when installed and not already in `WT_SESSION` (guarded by `SB_WT_LAUNCHED=1`); falls back to `conhost.exe` if unavailable. |
 | **OS Track Boundary Guard (All Scripts)** | Automatic | — | Exits `11` and directs operator to `scripts/` (`>= 26200`) or `scripts/compat/` (`10240–26199`). |
 | **Same-Reboot BIOS Update Guard (Update Scripts)** | Interactive | None | Blocks if OS or firmware restart (`ConfigManagerErrorCode=14`) is pending or if an OEM BIOS flash is queued; exits `5`. |
@@ -156,9 +156,43 @@ Located at `HKLM\SYSTEM\CurrentControlSet\Control\SecureBoot\AvailableUpdates` (
 | **`11`** | Wrong OS track (`25H2+` vs `<= 24H2` / pre-Win10) | Wrong OS track (`25H2+` vs `<= 24H2` / pre-Win10) |
 | **`12`** | — | `\Microsoft\Windows\PI\Secure-Boot-Update` task is disabled |
 | **`20`** | Update Staged / Reboot Required (`InProgress`, `PendingReboot`, or queued flags) | — |
-| **`99`** | Embedded PowerShell payload marker not found | Embedded PowerShell payload marker not found |
+| **`99`** | No longer used: a missing payload marker now exits `1` (shared launcher) | No longer used: a missing payload marker now exits `1` (shared launcher) |
 
 ---
+
+## Shared launcher, switches and exit codes
+
+The `.cmd` launcher part of all four scripts is the shared **LAUNCHER v1** block from
+[Powershell-sub-components](https://github.com/LukeNolet/Powershell-sub-components-/tree/main/launcher),
+the same in every toolkit repo. Run any script with `/?` to list its switches.
+
+| Switch | Effect |
+| :--- | :--- |
+| `/ForcePS5` | Use Windows PowerShell 5.1 even if PowerShell 7 is installed |
+| `/NonInteractive` | No prompts or pauses; exits with code `1` instead of asking for UAC |
+| `/NoWT` | Stay in the current console instead of reopening in Windows Terminal |
+| `/NoLog` | Do not write a log file |
+| `/AllowScroll` | Keep normal scrollback during the run (the no-scroll screen is the default) |
+| `/?` | Show usage and exit |
+
+Switches accept `/` or `-` and are forwarded through UAC and the Windows Terminal handoff.
+Unknown switches print a warning instead of being ignored silently. UAC defaults to
+**No** after 60 seconds.
+
+Standard exit codes: `0` OK or warnings only, `1` script error / not admin / UAC
+declined / payload marker missing / PowerShell not found, `2` blocked or critical
+finding, `3` and up tool-specific. Secure Boot keeps its documented codes in the table above (the audit scripts still return `1` for Legacy BIOS / CSM).
+
+If the run ends while the no-scroll screen is active (for example PowerShell is
+killed), the launcher restores the normal screen and prints the captured output so it
+can still be scrolled and copied.
+
+Every pull request runs `.github/workflows/verify-toolkit.yml`: `tools/verify-toolkit.mjs`
+(ASCII and CRLF, launcher block identical to `tools/launcher-block.cmd`, versions in
+agreement, known-bad patterns) and `tools/Test-ToolkitLaunchers.ps1` on Windows
+(`/?` smoke test, every payload and `.ps1` parsed with PowerShell 5.1 and 7). To pick
+up a new launcher version, copy `launcher/launcher-block.cmd` from the sub-components
+repo to `tools/` and run `node tools/sync-launcher.mjs`.
 
 ## Execution Flow
 
@@ -167,7 +201,7 @@ flowchart TD
     A["Select Track by OS Build"] --> B1{"Windows 11 25H2+?<br/>(Build >= 26200)"}
     B1 -- "Yes" --> M1["Main Standalone<br/>scripts/Check-SecureBoot2023.cmd"]
     B1 -- "No (10240-26199)" --> C1["Compatibility Standalone<br/>scripts/compat/Check-SecureBoot2023-Compat.cmd"]
-    M1 --> UAC["Admin Check (fltmc + whoami S-1-5-16-12288)<br/>Prompt UAC (60s, No) -> Auto Windows Terminal<br/>OS Track Guard (Exit 11 if mismatched)"]
+    M1 --> UAC["Admin Check (fltmc + whoami S-1-16-12288)<br/>Prompt UAC (60s, No) -> Auto Windows Terminal<br/>OS Track Guard (Exit 11 if mismatched)"]
     C1 --> UAC
     UAC --> E["Single-Process PS 5.1 Audit (Checks 1-8)<br/>UEFI, SetupMode, TPM, 2011/2023 DB & KEK,<br/>Capable, WinCsFlags (25H2+), TPM-WMI, Error Decoder, BitLocker"]
     E -- "Exit 0" --> F["Fully Ready (2023 DB + KEK + BootMgr)<br/>250ms Key-Flushed ENTER Exit"]
@@ -197,6 +231,6 @@ flowchart TD
 * [`Win32_Battery` Class (`BatteryStatus` Values)](https://learn.microsoft.com/en-us/windows/win32/cimwin32prov/win32-battery)
 * [Trusted Platform Module PowerShell Module (`Get-Tpm`)](https://learn.microsoft.com/en-us/powershell/module/trustedplatformmodule/get-tpm)
 * [`Win32_Tpm` Class (`SpecVersion`)](https://learn.microsoft.com/en-us/windows/win32/secprov/win32-tpm)
-* [Well-Known Security Identifiers (`S-1-5-16-12288` High Mandatory Level)](https://learn.microsoft.com/en-us/windows-server/identity/ad-ds/manage/understand-security-identifiers)
+* [Well-Known Security Identifiers (`S-1-16-12288` High Mandatory Level)](https://learn.microsoft.com/en-us/windows-server/identity/ad-ds/manage/understand-security-identifiers)
 * [`SetThreadExecutionState` Win32 API](https://learn.microsoft.com/en-us/windows/win32/api/winbase/nf-winbase-setthreadexecutionstate)
 * [`SetConsoleMode` Win32 API (`ENABLE_QUICK_EDIT_MODE` / `ENABLE_EXTENDED_FLAGS`)](https://learn.microsoft.com/en-us/windows/console/setconsolemode)
