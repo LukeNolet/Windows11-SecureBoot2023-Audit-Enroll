@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- **Session output kept at the end of a PowerShell 7 run.** Shared
+  `Toolkit-ScrollbackReplay` 1.1.1 (Powershell-sub-components- 1.4.1) is synced into
+  `components/shared/` and every launcher. Under PowerShell 7 the no-scroll screen's `Write-Host`
+  capture recorded nothing (`.Contains()` on `$PSBoundParameters` cannot be called
+  there), so when the run ended and the screen was left, the replay of the session was
+  empty and the output disappeared from the window; the crash-safe replay file was
+  empty too.
+
 ## [4.3.1] - 2026-12-01
 
 Final re-audit: no changes to the Secure Boot checks themselves.
