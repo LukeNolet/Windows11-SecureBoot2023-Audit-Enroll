@@ -5,6 +5,16 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Changed
+- Shared components refreshed from Powershell-sub-components 1.3.1 and re-embedded with
+  `tools/sync-components.mjs`: Toolkit-SafeHelpers 1.1.0 (registry reads use the 64-bit
+  view, so a 32-bit PowerShell host sees the real `CurrentVersion` and servicing keys),
+  Toolkit-Activity 1.0.1 (79-column status line when the host reports no width),
+  Toolkit-Confirm 1.0.1 (title and taskbar show "waiting for input" during the typed
+  confirmation), Toolkit-MemoryCheck comment wording matched to Microsoft Learn.
+
 ## [4.0.0] - 2026-12-01
 
 ### Changed (breaking)
