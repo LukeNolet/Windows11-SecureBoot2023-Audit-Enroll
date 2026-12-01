@@ -7,7 +7,39 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [4.1.0] - 2026-12-01
+
 ### Changed
+- **Local copies replaced with shared components** (from Powershell-sub-components-
+  1.3.2, embedded with `tools/sync-components.mjs`):
+  - `Get-SbOsInfo` is now a thin adapter over `Get-ToolkitOsInfo` (Toolkit-OsInfo 1.1.0).
+    Windows Server is no longer counted as Windows 11 for the TPM advisory.
+  - `Get-SbBitLockerStatus` is now an adapter over the read-only
+    `Get-ToolkitBitLockerState` (Toolkit-BitLockerStatus 1.1.0). The four local helpers
+    (`New-BitLockerResult`, `Get-BitLockerStatusFromModule`, `-FromCim`,
+    `-FromManageBde`) were removed. `manage-bde -status` text is no longer parsed: it is
+    translated on non-English Windows and could be misread.
+  - `Get-PowerSourceStatus` was removed; the power gate uses `Get-ToolkitPowerSource`
+    (Toolkit-PowerSource 1.0.0).
+  - The pending-restart gate uses `Get-ToolkitPendingReboot -IncludeFirmware`, which also
+    finds CBS `RebootInProgress` / `PackagesPending`, `WinSxS\pending.xml` and a pending
+    computer rename, and prints the reason.
+  - `Get-RegValueSafe` was removed; every registry read uses `Get-ToolkitRegValue`
+    (64-bit registry view).
+- **Power gate:** on mains power (or a PC with no battery) it now passes without a
+  question. On battery it asks for the standard typed word `CONTINUE` instead of a Y/N
+  answer. The Y/N question remains only when the power source cannot be detected.
+- BitLocker gate: warns when a PIN, startup key or passphrase protector means someone must
+  be at the PC to unlock it at each restart.
+- Viewer: script anchors use the current marker (`#===PS1_START===`) and function names,
+  the administrator fallback SID reads `S-1-16-12288`, and the BitLocker row describes the
+  shared read order.
+
+### Fixed
+- A laptop on AC power with a fully charged battery (`Win32_Battery.BatteryStatus` 3 or
+  11) was reported as an unknown power state.
+
+### Changed (shared components 1.3.1)
 - Shared components refreshed from Powershell-sub-components 1.3.1 and re-embedded with
   `tools/sync-components.mjs`: Toolkit-SafeHelpers 1.1.0 (registry reads use the 64-bit
   view, so a 32-bit PowerShell host sees the real `CurrentVersion` and servicing keys),

@@ -58,7 +58,7 @@ export function GateSimulatorView() {
       <div className="flex flex-col gap-1">
         <h1 className="text-2xl font-bold tracking-tight text-slate-900">Pre-Flight Gate Simulator</h1>
         <p className="text-sm text-slate-600">
-          Dry-run the v4.0.0 enrollment orchestrator across hardware, power, and BitLocker conditions to verify exit codes and confirm when BitLocker remains untouched.
+          Dry-run the v4.1.0 enrollment orchestrator across hardware, power, and BitLocker conditions to verify exit codes and confirm when BitLocker remains untouched.
         </p>
       </div>
 
@@ -236,8 +236,8 @@ export function GateSimulatorView() {
                 className="w-full px-2.5 py-2 text-xs text-slate-900 bg-slate-50 border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-[#0067B8]"
               >
                 <option value="ac">On AC Power / Desktop (Confirmed)</option>
-                <option value="battery-abort">On Battery (Operator Aborts at Check 5)</option>
-                <option value="battery-override">Battery Telemetry Warning (Operator Confirms AC)</option>
+                <option value="battery-abort">On Battery (Operator Does Not Type CONTINUE)</option>
+                <option value="battery-override">On Battery (Operator Types CONTINUE)</option>
               </select>
             </div>
 

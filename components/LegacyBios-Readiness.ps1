@@ -1,6 +1,6 @@
 # ============================================================================
 # Component : LegacyBios-Readiness
-# Version   : 4.0.0
+# Version   : 4.1.0
 # Requires  : Windows PowerShell 5.1, Set-StrictMode 2.0 safe
 # Depends on: SecureBoot-Common.ps1, components/shared/Toolkit-SafeHelpers.ps1,
 #             Toolkit-Activity.ps1 (Invoke-ToolkitProcessWithActivity)
@@ -117,7 +117,7 @@ function Invoke-LegacyBiosReadiness {
 
     # [1/4] Firmware boot mode
     Set-ToolkitActivityStep -Step 1 -Label 'Firmware boot mode' -Percent 10
-    $peFw = Get-RegValueSafe -Path 'HKLM:\SYSTEM\CurrentControlSet\Control' -Name 'PEFirmwareType'
+    $peFw = Get-ToolkitRegValue -Path 'HKLM:\SYSTEM\CurrentControlSet\Control' -Name 'PEFirmwareType'
     if ($null -ne $peFw -and [int]$peFw -eq 2) {
         Write-Host '[1/4] Boot mode           : UEFI. This PC does not need this check.' -ForegroundColor Green
         $chk = if ([int]$os.BuildNumber -ge $script:SbMainMinBuild) { 'Check-SecureBoot2023.cmd' } else { 'Check-SecureBoot2023-Compat.cmd' }

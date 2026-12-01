@@ -25,11 +25,11 @@ const EXIT_CODES = [
 ];
 
 const FALLBACK_LAYERS = [
-  { capability: 'Admin Check', primary: '%SYS_DIR%\\fltmc.exe', fallback: '%SYS_DIR%\\whoami.exe /groups (S-1-5-16-12288)', degradation: 'Prompted signed System32\\cmd.exe UAC elevation (60s, No)' },
+  { capability: 'Admin Check', primary: '%SYS_DIR%\\fltmc.exe', fallback: '%SYS_DIR%\\whoami.exe /groups (S-1-16-12288, High integrity)', degradation: 'Prompted signed System32\\cmd.exe UAC elevation (60s, No)' },
   { capability: 'OS Version', primary: 'CurrentVersion\\DisplayVersion', fallback: 'CurrentVersion\\ReleaseId (Win10 1507–2004)', degradation: '[Environment]::OSVersion.Version.Build + 1507 floor' },
   { capability: 'Secure Boot', primary: 'Confirm-SecureBootUEFI', fallback: 'SecureBoot\\State\\UEFISecureBootEnabled', degradation: 'PEFirmwareType (2 = UEFI) -> Legacy BIOS blocker' },
   { capability: 'TPM 1.2 / 2.0', primary: 'Get-Tpm + Win32_Tpm.SpecVersion', fallback: 'Win32_Tpm IsEnabled/IsActivated', degradation: 'Advisory only on Win10 (never mislabels TPM 1.2)' },
-  { capability: 'BitLocker', primary: 'Get-BitLockerVolume / Suspend-BitLocker', fallback: 'Win32_EncryptableVolume CIM (ReturnValue = 0)', degradation: 'manage-bde.exe (-status / -disable -rc 2|0)' },
+  { capability: 'BitLocker', primary: 'State: Win32_EncryptableVolume (shared Get-ToolkitBitLockerState); suspend: Suspend-BitLocker', fallback: 'State: Get-BitLockerVolume; suspend: Win32_EncryptableVolume.DisableKeyProtectors', degradation: 'Unknown state asks the operator; suspend falls back to manage-bde -protectors -disable -rc 2|0' },
   { capability: 'Scheduled Task', primary: 'Get-ScheduledTask / Start-ScheduledTask', fallback: 'schtasks.exe (/query /fo LIST / /run)', degradation: 'Remediation guidance to install cumulative/ESU update' },
   { capability: 'Console Host', primary: 'Auto Windows Terminal (wt.exe -w new)', fallback: 'conhost.exe (suppresses OSC 9;4)', degradation: '250 ms key-flushed ENTER/ESC wait (skips if redirected)' },
 ];
@@ -40,7 +40,7 @@ const MICROSOFT_DOCS = [
   { title: 'Win32_EncryptableVolume::DisableKeyProtectors (DisableCount)', url: 'https://learn.microsoft.com/en-us/windows/win32/secprov/disablekeyprotectors-win32-encryptablevolume' },
   { title: 'manage-bde protectors Command-Line Reference (-rc)', url: 'https://learn.microsoft.com/en-us/windows-server/administration/windows-commands/manage-bde-protectors' },
   { title: 'Win32_Battery Class (BatteryStatus Values)', url: 'https://learn.microsoft.com/en-us/windows/win32/cimwin32prov/win32-battery' },
-  { title: 'Well-Known Security Identifiers (S-1-5-16-12288 High Mandatory Level)', url: 'https://learn.microsoft.com/en-us/windows-server/identity/ad-ds/manage/understand-security-identifiers' },
+  { title: 'Well-Known Security Identifiers (S-1-16-12288 High Mandatory Level)', url: 'https://learn.microsoft.com/en-us/windows-server/identity/ad-ds/manage/understand-security-identifiers' },
 ];
 
 export function ReferenceDocsView({ docs, loading }: ReferenceDocsViewProps) {
@@ -53,7 +53,7 @@ export function ReferenceDocsView({ docs, loading }: ReferenceDocsViewProps) {
       <div className="flex flex-col gap-1">
         <h1 className="text-2xl font-bold tracking-tight text-slate-900">Reference &amp; Changelog</h1>
         <p className="text-sm text-slate-600">
-          Complete exit code contract, Compatibility track fallback chain, official Microsoft Learn references, and live v4.0.0 release notes.
+          Complete exit code contract, Compatibility track fallback chain, official Microsoft Learn references, and live v4.1.0 release notes.
         </p>
       </div>
 
@@ -109,10 +109,10 @@ export function ReferenceDocsView({ docs, loading }: ReferenceDocsViewProps) {
         </div>
       </section>
 
-      {/* Live v4.0.0 Changelog + Official Microsoft Learn References */}
+      {/* Live v4.1.0 Changelog + Official Microsoft Learn References */}
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
         <section className="xl:col-span-7 bg-white border border-slate-200 rounded-lg p-6 space-y-3">
-          <h2 className="text-base font-semibold text-slate-900">CHANGELOG.md (v4.0.0)</h2>
+          <h2 className="text-base font-semibold text-slate-900">CHANGELOG.md (v4.1.0)</h2>
           {loading ? (
             <div className="h-48 bg-slate-100 rounded animate-pulse" />
           ) : (

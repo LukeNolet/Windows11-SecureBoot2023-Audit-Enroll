@@ -1,9 +1,11 @@
 # ============================================================================
 # Component : SecureBoot-Enroll
-# Version   : 4.0.0
+# Version   : 4.1.0
 # Requires  : Windows PowerShell 5.1, Set-StrictMode 2.0 safe
 # Depends on: SecureBoot-Common.ps1, components/shared/Toolkit-SafeHelpers.ps1,
-#             Toolkit-Confirm.ps1 (Read-ToolkitTypedConfirmation)
+#             Toolkit-Confirm.ps1 (Read-ToolkitTypedConfirmation; APPLY, and
+#             CONTINUE on battery), Toolkit-PendingReboot.ps1,
+#             Toolkit-PowerSource.ps1
 # Purpose   : Guided Secure Boot 2023 certificate enrollment. Read-only gates
 #             run first (UEFI, Secure Boot, SetupMode, task and payload,
 #             pending restart, firmware age, power, BitLocker plan). Nothing is
@@ -69,32 +71,6 @@ function Suspend-SbBitLocker {
     return $false
 }
 
-function Get-PowerSourceStatus {
-    try {
-        $bats = @(Get-CimInstance -ClassName 'Win32_Battery' -ErrorAction Stop)
-        if ($bats.Count -eq 0) {
-            return New-Object PSObject -Property @{ State = 'DesktopOrNoBattery'; Detail = 'No internal battery detected (Desktop / AC system)' }
-        }
-        $states = @($bats | ForEach-Object {
-            if ($null -ne $_ -and ($_.PSObject.Properties.Name -contains 'BatteryStatus')) { $_.BatteryStatus }
-        } | Where-Object { $null -ne $_ })
-        if ($states.Count -eq 0) {
-            return New-Object PSObject -Property @{ State = 'Unknown'; Detail = 'Battery present (status unavailable)' }
-        }
-        $hasAc    = (@($states | Where-Object { $_ -in @(2, 6, 7, 8, 9) }).Count -gt 0)
-        $hasDisch = (@($states | Where-Object { $_ -in @(1, 4, 5) }).Count -gt 0)
-        if ($hasDisch -and -not $hasAc) {
-            return New-Object PSObject -Property @{ State = 'OnBattery'; Detail = 'BATTERY POWER DETECTED (discharging - not on AC)' }
-        }
-        if ($hasAc) {
-            return New-Object PSObject -Property @{ State = 'OnAcPower'; Detail = 'AC power detected (battery connected to AC / charging)' }
-        }
-        return New-Object PSObject -Property @{ State = 'Unknown'; Detail = 'Battery present (power state indeterminate)' }
-    } catch {
-        return New-Object PSObject -Property @{ State = 'Unknown'; Detail = 'Unable to query Win32_Battery power state' }
-    }
-}
-
 function Test-UefiAndComplianceGate {
     Set-SbProgress -State 1 -Percent 15
     Write-Host '[CHECK 1/7] Verifying UEFI Secure Boot state, SetupMode, and current certificates...'
@@ -157,11 +133,11 @@ function Test-UefiAndComplianceGate {
 
     $sbPath      = 'HKLM:\SYSTEM\CurrentControlSet\Control\SecureBoot'
     $servPath    = 'HKLM:\SYSTEM\CurrentControlSet\Control\SecureBoot\Servicing'
-    $capable     = Get-RegValueSafe -Path $servPath -Name 'WindowsUEFICA2023Capable'
-    $status      = Get-RegValueSafe -Path $servPath -Name 'UEFICA2023Status'
-    $availCurU32 = ConvertTo-UInt32Safe -Value (Get-RegValueSafe -Path $sbPath -Name 'AvailableUpdates')
-    $availPolU32 = ConvertTo-UInt32Safe -Value (Get-RegValueSafe -Path $servPath -Name 'AvailableUpdatesPolicy')
-    $optOut      = Get-RegValueSafe -Path $sbPath -Name 'HighConfidenceOptOut'
+    $capable     = Get-ToolkitRegValue -Path $servPath -Name 'WindowsUEFICA2023Capable'
+    $status      = Get-ToolkitRegValue -Path $servPath -Name 'UEFICA2023Status'
+    $availCurU32 = ConvertTo-UInt32Safe -Value (Get-ToolkitRegValue -Path $sbPath -Name 'AvailableUpdates')
+    $availPolU32 = ConvertTo-UInt32Safe -Value (Get-ToolkitRegValue -Path $servPath -Name 'AvailableUpdatesPolicy')
+    $optOut      = Get-ToolkitRegValue -Path $sbPath -Name 'HighConfidenceOptOut'
 
     $needs3p2023    = $has3p2011 -and (-not $has3p2023 -or -not $hasOptRom2023)
     $bootMgrReady   = if ($null -ne $capable) { [int]$capable -ge 2 } else { ($status -eq 'Updated') }
@@ -231,26 +207,21 @@ function Test-PendingRebootAndFirmwareGate {
     Set-SbProgress -State 1 -Percent 40
     Write-Host '[CHECK 3/7] Checking pending Windows reboots and firmware capsule state...'
 
-    $pendingReboot = (Test-Path -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing\RebootPending') -or
-                     (Test-Path -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\WindowsUpdate\Auto Update\RebootRequired')
-    if ($pendingReboot) {
+    # Shared Toolkit-PendingReboot: CBS, Windows Update, pending.xml, computer rename and
+    # (-IncludeFirmware) firmware devices with ConfigManagerErrorCode 14, read from the
+    # 64-bit registry view. Pending file renames alone do not block.
+    $pr = Get-ToolkitPendingReboot -IncludeFirmware
+    $osReasons = @($pr.Reasons | Where-Object { [string]$_ -notlike 'Firmware device*' })
+    if ($osReasons.Count -gt 0) {
         Write-Host '[BLOCKED] A Windows reboot is already pending from prior updates/drivers.' -ForegroundColor Red
+        Write-Host ('          Reason: ' + ($osReasons -join '; ')) -ForegroundColor Gray
         Write-Host '          Reboot the device first so UEFI capsule/NVRAM queues are clear.' -ForegroundColor Gray
         Set-SbProgress -State 2 -Percent 100
         $script:ExitCode = 5
         return $false
     }
 
-    $fwUpdatePending = $false
-    try {
-        $fwDevs = @(Get-CimInstance -ClassName 'Win32_PnPEntity' -Filter "PNPClass='Firmware'" -ErrorAction SilentlyContinue)
-        foreach ($d in $fwDevs) {
-            if ($null -ne $d -and ($d.PSObject.Properties.Name -contains 'ConfigManagerErrorCode') -and $d.ConfigManagerErrorCode -eq 14) {
-                $fwUpdatePending = $true
-            }
-        }
-    } catch { }
-    if ($fwUpdatePending) {
+    if ($pr.FirmwarePending) {
         Write-Host '[BLOCKED] A UEFI/BIOS firmware device reports a pending restart (ConfigManagerErrorCode = 14).' -ForegroundColor Red
         Write-Host '          Complete the OEM firmware update and reboot FIRST, then re-run this script.' -ForegroundColor Gray
         Set-SbProgress -State 2 -Percent 100
@@ -350,6 +321,10 @@ function Invoke-BitLockerSafetyGate {
     } elseif ($bl.HasRecoveryPassword -eq $true) {
         Write-Host '    Recovery Password protector is present on this volume.' -ForegroundColor Cyan
     }
+    if ($bl.RequiresBootInput) {
+        Write-Host '    A PIN, startup key or passphrase protector is set: someone must be at the PC' -ForegroundColor Yellow
+        Write-Host '    to unlock it at each restart while the update finishes.' -ForegroundColor Yellow
+    }
     Write-Host '    Modifying Secure Boot DB/KEK or Boot Manager alters TPM PCR[7] and will' -ForegroundColor White
     Write-Host '    trigger a BitLocker Recovery Key prompt on reboot unless suspended first.' -ForegroundColor White
     Write-Host ''
@@ -409,22 +384,37 @@ function Invoke-BitLockerSuspension {
 
 function Invoke-PowerSourceGate {
     Set-SbProgress -State 1 -Percent 64
-    $pwr = Get-PowerSourceStatus
+    $pwr = Get-ToolkitPowerSource
 
     Write-Host ''
-    Write-Host '[CHECK 5/7] Power Source Detection & AC Power / UPS Verification'
+    Write-Host '[CHECK 5/7] Power source'
     Write-Host '----------------------------------------------------------------------------'
-    if ($pwr.State -eq 'OnBattery') {
-        Write-Host ('  [!] BATTERY WARNING: ' + $pwr.Detail) -ForegroundColor Red
-        Write-Host '      Connect reliable AC wall power BEFORE writing UEFI Secure Boot NVRAM!' -ForegroundColor Yellow
-    } else {
-        Write-Host ('  Power Telemetry : ' + $pwr.Detail) -ForegroundColor $(if ($pwr.State -eq 'OnAcPower' -or $pwr.State -eq 'DesktopOrNoBattery') {'Green'} else {'Gray'})
-    }
-    Write-Host '  WARNING: UEFI NVRAM variable writes occur during the next reboot.' -ForegroundColor Yellow
-    Write-Host '           Losing power mid-write can corrupt UEFI boot variables.' -ForegroundColor Yellow
+    Write-Host ('  Power source : ' + $pwr.Detail + ' (' + $pwr.State + ', ' + $pwr.Source + ')') -ForegroundColor $(if ($pwr.State -eq 'OnAc' -or $pwr.State -eq 'NoBattery') {'Green'} elseif ($pwr.State -eq 'OnBattery') {'Red'} else {'Gray'})
+    Write-Host '  The firmware writes the new Secure Boot variables during the next restart.' -ForegroundColor Yellow
+    Write-Host '  Losing power during that write can damage the UEFI boot variables.' -ForegroundColor Yellow
     Write-Host '----------------------------------------------------------------------------'
 
-    if (-not (Read-YesNoPrompt -Prompt 'Confirm this device is physically connected to reliable AC power / UPS?')) {
+    if ($pwr.State -eq 'OnAc' -or $pwr.State -eq 'NoBattery') {
+        Write-Host '[PASS] Mains power detected.' -ForegroundColor Green
+        Write-Host ''
+        return $true
+    }
+    if ($pwr.State -eq 'OnBattery') {
+        # Standard word for going on despite a warning (shared Toolkit-Confirm)
+        $ok = Read-ToolkitTypedConfirmation -Word 'CONTINUE' -Prompt 'This PC is on battery. Continue anyway' -Details @(
+            'Plug in the charger first if you can, then run the script again.',
+            'Type CONTINUE only if the PC will stay on mains power or a UPS through the next restart.'
+        )
+        if (-not $ok) {
+            Write-Host '[ABORTED] Connect AC power and run the script again.' -ForegroundColor Yellow
+            $script:ExitCode = 6
+            return $false
+        }
+        Write-Host '[CONFIRMED] Operator typed CONTINUE on battery power.' -ForegroundColor Yellow
+        Write-Host ''
+        return $true
+    }
+    if (-not (Read-YesNoPrompt -Prompt 'The power source could not be detected. Is this PC connected to AC power or a UPS?')) {
         Write-Host '[ABORTED] Connect reliable AC power and re-run this script.' -ForegroundColor Yellow
         $script:ExitCode = 6
         return $false
@@ -447,7 +437,7 @@ function Invoke-AvailableUpdatesStaging {
 
     try {
         if (-not (Test-Path -LiteralPath $sbPath)) { New-Item -Path $sbPath -Force | Out-Null }
-        $curU32 = ConvertTo-UInt32Safe -Value (Get-RegValueSafe -Path $sbPath -Name 'AvailableUpdates')
+        $curU32 = ConvertTo-UInt32Safe -Value (Get-ToolkitRegValue -Path $sbPath -Name 'AvailableUpdates')
         [uint32]$newVal = if ($null -ne $curU32) { [uint32]($curU32 -bor $TargetMask) } else { $TargetMask }
         $dwordVal = [BitConverter]::ToInt32([BitConverter]::GetBytes([uint32]$newVal), 0)
         New-ItemProperty -Path $sbPath -Name 'AvailableUpdates' -Value $dwordVal -PropertyType DWord -Force | Out-Null
@@ -492,15 +482,15 @@ function Invoke-AvailableUpdatesStaging {
     Write-Host ' DIAGNOSTIC STATUS & ERROR CODE REPORT' -ForegroundColor Cyan
     Write-Host '============================================================================' -ForegroundColor Cyan
 
-    $availAfter = ConvertTo-UInt32Safe -Value (Get-RegValueSafe -Path $sbPath   -Name 'AvailableUpdates')
-    $availPol   = ConvertTo-UInt32Safe -Value (Get-RegValueSafe -Path $servPath -Name 'AvailableUpdatesPolicy')
-    $bucketConf = Get-RegValueSafe -Path $servPath -Name 'BucketConfidenceLevel'
-    $optOut     = Get-RegValueSafe -Path $sbPath   -Name 'HighConfidenceOptOut'
-    $muOptIn    = Get-RegValueSafe -Path $sbPath   -Name 'MicrosoftUpdateManagedOptIn'
-    $uefiStatus = Get-RegValueSafe -Path $servPath -Name 'UEFICA2023Status'
-    $capAfter   = Get-RegValueSafe -Path $servPath -Name 'WindowsUEFICA2023Capable'
-    $errCodeRaw = Get-RegValueSafe -Path $servPath -Name 'UEFICA2023Error'
-    $errEvId    = Get-RegValueSafe -Path $servPath -Name 'UEFICA2023ErrorEvent'
+    $availAfter = ConvertTo-UInt32Safe -Value (Get-ToolkitRegValue -Path $sbPath   -Name 'AvailableUpdates')
+    $availPol   = ConvertTo-UInt32Safe -Value (Get-ToolkitRegValue -Path $servPath -Name 'AvailableUpdatesPolicy')
+    $bucketConf = Get-ToolkitRegValue -Path $servPath -Name 'BucketConfidenceLevel'
+    $optOut     = Get-ToolkitRegValue -Path $sbPath   -Name 'HighConfidenceOptOut'
+    $muOptIn    = Get-ToolkitRegValue -Path $sbPath   -Name 'MicrosoftUpdateManagedOptIn'
+    $uefiStatus = Get-ToolkitRegValue -Path $servPath -Name 'UEFICA2023Status'
+    $capAfter   = Get-ToolkitRegValue -Path $servPath -Name 'WindowsUEFICA2023Capable'
+    $errCodeRaw = Get-ToolkitRegValue -Path $servPath -Name 'UEFICA2023Error'
+    $errEvId    = Get-ToolkitRegValue -Path $servPath -Name 'UEFICA2023ErrorEvent'
 
     $evtInfo = $null
     $evtErr  = $null

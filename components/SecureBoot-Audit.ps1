@@ -1,6 +1,6 @@
 # ============================================================================
 # Component : SecureBoot-Audit
-# Version   : 4.0.0
+# Version   : 4.1.0
 # Requires  : Windows PowerShell 5.1, Set-StrictMode 2.0 safe
 # Depends on: SecureBoot-Common.ps1, components/shared/Toolkit-SafeHelpers.ps1
 # Purpose   : Read-only Secure Boot 2023 readiness audit: UEFI and Secure Boot
@@ -101,19 +101,19 @@ function Invoke-ServicingAndEventAudit {
     $sbPath   = 'HKLM:\SYSTEM\CurrentControlSet\Control\SecureBoot'
     $servPath = 'HKLM:\SYSTEM\CurrentControlSet\Control\SecureBoot\Servicing'
 
-    $availU32    = ConvertTo-UInt32Safe -Value (Get-RegValueSafe -Path $sbPath   -Name 'AvailableUpdates')
-    $optOut      = Get-RegValueSafe -Path $sbPath   -Name 'HighConfidenceOptOut'
-    $muOptIn     = Get-RegValueSafe -Path $sbPath   -Name 'MicrosoftUpdateManagedOptIn'
-    $availPolU32 = ConvertTo-UInt32Safe -Value (Get-RegValueSafe -Path $servPath -Name 'AvailableUpdatesPolicy')
+    $availU32    = ConvertTo-UInt32Safe -Value (Get-ToolkitRegValue -Path $sbPath   -Name 'AvailableUpdates')
+    $optOut      = Get-ToolkitRegValue -Path $sbPath   -Name 'HighConfidenceOptOut'
+    $muOptIn     = Get-ToolkitRegValue -Path $sbPath   -Name 'MicrosoftUpdateManagedOptIn'
+    $availPolU32 = ConvertTo-UInt32Safe -Value (Get-ToolkitRegValue -Path $servPath -Name 'AvailableUpdatesPolicy')
     # Documented names are ConfidenceLevel and BucketHash; older builds used BucketConfidenceLevel / BucketId
-    $bucketConf  = Get-RegValueSafe -Path $servPath -Name 'ConfidenceLevel'
-    if ($null -eq $bucketConf) { $bucketConf = Get-RegValueSafe -Path $servPath -Name 'BucketConfidenceLevel' }
-    $bucketId    = Get-RegValueSafe -Path $servPath -Name 'BucketHash'
-    if ($null -eq $bucketId) { $bucketId = Get-RegValueSafe -Path $servPath -Name 'BucketId' }
-    $status      = Get-RegValueSafe -Path $servPath -Name 'UEFICA2023Status'
-    $capable     = Get-RegValueSafe -Path $servPath -Name 'WindowsUEFICA2023Capable'
-    $errU32      = ConvertTo-UInt32Safe -Value (Get-RegValueSafe -Path $servPath -Name 'UEFICA2023Error')
-    $errEvent    = Get-RegValueSafe -Path $servPath -Name 'UEFICA2023ErrorEvent'
+    $bucketConf  = Get-ToolkitRegValue -Path $servPath -Name 'ConfidenceLevel'
+    if ($null -eq $bucketConf) { $bucketConf = Get-ToolkitRegValue -Path $servPath -Name 'BucketConfidenceLevel' }
+    $bucketId    = Get-ToolkitRegValue -Path $servPath -Name 'BucketHash'
+    if ($null -eq $bucketId) { $bucketId = Get-ToolkitRegValue -Path $servPath -Name 'BucketId' }
+    $status      = Get-ToolkitRegValue -Path $servPath -Name 'UEFICA2023Status'
+    $capable     = Get-ToolkitRegValue -Path $servPath -Name 'WindowsUEFICA2023Capable'
+    $errU32      = ConvertTo-UInt32Safe -Value (Get-ToolkitRegValue -Path $servPath -Name 'UEFICA2023Error')
+    $errEvent    = Get-ToolkitRegValue -Path $servPath -Name 'UEFICA2023ErrorEvent'
 
     $fw     = Get-SbFirmwareInfo
     $fwVer  = $fw.Version
@@ -258,7 +258,7 @@ function Show-EndpointSecurity {
         }
     } catch { }
     if (-not $tpChecked) {
-        $tpVal = Get-RegValueSafe -Path 'HKLM:\SOFTWARE\Microsoft\Windows Defender\Features' -Name 'TamperProtection'
+        $tpVal = Get-ToolkitRegValue -Path 'HKLM:\SOFTWARE\Microsoft\Windows Defender\Features' -Name 'TamperProtection'
         $tpOn  = ($tpVal -eq 5 -or $tpVal -eq 1)
     }
 

@@ -52,7 +52,7 @@ const SCRIPT_ALLOWLIST: readonly ScriptEntry[] = [
     title: 'Windows 10 & 11 (<= 24H2) Compatibility Audit',
     targetOs: 'Windows 10 1507–22H2 / LTSC / ESU & Win11 21H2–24H2 (Builds 10240–26199)',
     summary:
-      'Read-only compatibility audit with tiered official-API fallbacks (ReleaseId/1507, UEFISecureBootEnabled, Win32_Tpm 1.2/2.0, schtasks.exe, manage-bde.exe, BIOS registry, Defender registry).',
+      'Read-only compatibility audit with tiered official-API fallbacks (ReleaseId/1507, UEFISecureBootEnabled, Win32_Tpm 1.2/2.0, schtasks.exe, Win32_EncryptableVolume, BIOS registry, Defender registry).',
   },
   {
     id: 'update-compat',
@@ -106,13 +106,13 @@ function extractScriptMetadata(content: string) {
     if (fnMatch) {
       functions.push(fnMatch[1]);
     }
-    if (ln.trim() === '::___PS_BEGIN___') {
+    if (ln.trim() === '#===PS1_START===') {
       anchors.push({ label: 'PowerShell Payload', line: lineNo });
-    } else if (fnMatch && fnMatch[1] === 'Wait-ExitConfirmation') {
+    } else if (fnMatch && fnMatch[1] === 'Wait-ToolkitExitKey') {
       anchors.push({ label: 'Exit Wait Guard', line: lineNo });
-    } else if (fnMatch && fnMatch[1] === 'Get-PowerSourceStatus') {
+    } else if (fnMatch && fnMatch[1] === 'Invoke-PowerSourceGate') {
       anchors.push({ label: 'Power Telemetry', line: lineNo });
-    } else if (fnMatch && (fnMatch[1] === 'Get-BitLockerStatusFromCim' || fnMatch[1] === 'Invoke-BitLockerSafetyGate' || fnMatch[1] === 'Invoke-BitLockerSafetyGateCompat')) {
+    } else if (fnMatch && (fnMatch[1] === 'Get-SbBitLockerStatus' || fnMatch[1] === 'Invoke-BitLockerSafetyGate')) {
       if (!anchors.some((a) => a.label === 'BitLocker Safety')) {
         anchors.push({ label: 'BitLocker Safety', line: lineNo });
       }
