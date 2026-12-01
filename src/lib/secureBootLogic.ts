@@ -77,7 +77,7 @@ export function resolveTrackByBuild(buildInput: string | number): TrackResolutio
       winCsFlagsSupported: false,
       exitCodeIfWrongTrack: 11,
       notes:
-        'Activates tiered official-API fallbacks (ReleaseId/1507, UEFISecureBootEnabled/PEFirmwareType, Win32_Tpm 1.2 vs 2.0, schtasks.exe, manage-bde.exe, BIOS registry, Defender registry) with zero deprecated wmic.exe calls.',
+        'Activates tiered official-API fallbacks (ReleaseId/1507, UEFISecureBootEnabled/PEFirmwareType, Win32_Tpm 1.2 vs 2.0, schtasks.exe, Win32_EncryptableVolume, BIOS registry, Defender registry) with zero deprecated wmic.exe calls.',
     };
   }
 
@@ -438,7 +438,7 @@ export function simulateEnrollmentGates(s: GateScenario): GateSimulationResult {
       2: { name: 'Servicing Task & 2023 .bin Payloads', mutating: false },
       3: { name: 'Pending OS / UEFI Firmware Restarts', mutating: false },
       4: { name: 'Deployment Mode Selection', mutating: false },
-      5: { name: 'Win32_Battery & AC Power Confirmation', mutating: false },
+      5: { name: 'Power source (battery needs CONTINUE)', mutating: false },
       6: { name: 'BitLocker Recovery Key & Suspension', mutating: true },
       7: { name: 'Additive AvailableUpdates Staging', mutating: true },
     };
@@ -664,10 +664,10 @@ export function simulateEnrollmentGates(s: GateScenario): GateSimulationResult {
   if (s.powerSource === 'battery-abort') {
     steps.push({
       checkNumber: 5,
-      name: 'Win32_Battery & AC Power Confirmation',
+      name: 'Power source (battery needs CONTINUE)',
       mutating: false,
       status: 'block',
-      detail: 'Win32_Battery reported discharging battery; operator aborted to connect AC power (Exit 6).',
+      detail: 'Get-ToolkitPowerSource reported battery power; the operator did not type CONTINUE (Exit 6).',
     });
     pushUnreached(6);
     return {
@@ -682,13 +682,13 @@ export function simulateEnrollmentGates(s: GateScenario): GateSimulationResult {
   }
   steps.push({
     checkNumber: 5,
-    name: 'Win32_Battery & AC Power Confirmation',
+    name: 'Power source (battery needs CONTINUE)',
     mutating: false,
     status: 'pass',
     detail:
       s.powerSource === 'ac'
-        ? 'Win32_Battery confirmed AC power / desktop; operator confirmed reliable AC / UPS.'
-        : 'Battery warning displayed; operator explicitly confirmed AC / UPS power before continuing.',
+        ? 'Get-ToolkitPowerSource reported AC power or no battery; the check passes without a question.'
+        : 'Battery power detected; the operator typed CONTINUE to go on.',
   });
 
   // Check 6/7 (First mutating step: BitLocker Safety Gate)

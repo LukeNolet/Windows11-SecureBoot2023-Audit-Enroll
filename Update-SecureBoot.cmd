@@ -1,6 +1,6 @@
 @echo off
 setlocal EnableExtensions DisableDelayedExpansion
-:: Version : 4.0.0
+:: Version : 4.1.0
 :: Target  : Windows 11 25H2 and newer (build 26200+, x64 / ARM64)
 :: Role    : Secure Boot 2023 certificate enrollment, main track (asks you to type APPLY)
 :: Runtime : Windows PowerShell 5.1 (TOOL_PS5_ONLY=1)
@@ -9,8 +9,8 @@ setlocal EnableExtensions DisableDelayedExpansion
 ::           node tools/sync-components.mjs. Edit components\, not this file.
 :: ---- TOOL CONFIG (read by the shared launcher block below) ---------------
 set "TOOL_NAME=Secure Boot 2023 Certificate Enrollment - Windows 11 25H2 and newer"
-set "TOOL_VERSION=4.0.0"
-set "TOOL_TITLE=Secure Boot 2023 Enrollment - Windows 11 25H2+ (v4.0.0)"
+set "TOOL_VERSION=4.1.0"
+set "TOOL_TITLE=Secure Boot 2023 Enrollment - Windows 11 25H2+ (v4.1.0)"
 set "TOOL_ADMIN_REASON=Administrator rights are needed to suspend BitLocker, set AvailableUpdates"
 set "TOOL_ADMIN_REASON2=and start the Secure-Boot-Update scheduled task."
 set "TOOL_UAC_DEFAULT=N"
@@ -440,6 +440,448 @@ function Get-ToolkitRegValue {
     return (Get-ToolkitSafeProperty -InputObject $item -PropertyName $Name -DefaultValue $DefaultValue)
 }
 # <<< COMPONENT components/shared/Toolkit-SafeHelpers.ps1
+
+# >>> COMPONENT components/shared/Toolkit-OsInfo.ps1
+# ============================================================================
+# Component : Toolkit-OsInfo
+# Version   : 1.1.0
+# Requires  : Windows PowerShell 5.1 or PowerShell 7.x, Set-StrictMode 2.0 safe
+# Depends on: core/Toolkit-SafeHelpers.ps1 1.1.0 (Get-ToolkitRegistryItem, so a
+#             32-bit host reads the 64-bit CurrentVersion key)
+# Purpose   : One shared description of the running Windows installation.
+#               Get-ToolkitOsInfo - product, family (Windows 10 / Windows 11 /
+#                                   Windows Server), edition, version, build, UBR,
+#                                   architecture, install and boot time
+#             ProductName in the registry still says "Windows 10" on Windows 11
+#             (Microsoft never changed that value). Builds 22000 and later are
+#             Windows 11, so the name is corrected here. Every tool must use
+#             this instead of reading ProductName directly.
+# Source    : Merged from Get-Windows11OsInfo (Secure Boot 2023 Audit & Enroll),
+#             Get-InstalledOsInfo (System Repair Toolkit), Get-OsAndAuditState
+#             (Audit Mode) and Get-DetailedSystemProfile (Event Viewer).
+# ============================================================================
+Set-StrictMode -Version 2.0
+
+function Get-ToolkitOsInfo {
+    [CmdletBinding()]
+    param()
+    $cvPath = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion'
+    $cv = $null
+    try { $cv = Get-ToolkitRegistryItem -Path $cvPath } catch {}
+
+    $read = {
+        param($Name)
+        if ($null -eq $cv) { return $null }
+        $p = $cv.PSObject.Properties[$Name]
+        if ($null -eq $p) { return $null }
+        return $p.Value
+    }
+
+    $build = 0
+    $buildStr = [string](& $read 'CurrentBuildNumber')
+    if (-not [int]::TryParse($buildStr, [ref]$build) -or $build -le 0) {
+        try { $build = [int][Environment]::OSVersion.Version.Build } catch { $build = 0 }
+    }
+    $ubr = & $read 'UBR'
+    $ubrInt = -1
+    if ($null -ne $ubr) { try { $ubrInt = [int]$ubr } catch { $ubrInt = -1 } }
+
+    $family = 'Windows 10'
+    if ($build -ge 22000) { $family = 'Windows 11' }
+    $product = [string](& $read 'ProductName')
+    if ([string]::IsNullOrWhiteSpace($product)) {
+        $product = $family
+    } elseif ($build -ge 22000 -and $product -match '^Windows 10\b') {
+        $product = $product -replace '^Windows 10\b', 'Windows 11'
+    }
+
+    $installType = [string](& $read 'InstallationType')
+    if ($installType -like 'Server*' -or $product -match '\bServer\b') { $family = 'Windows Server' }
+
+    $displayVersion = [string](& $read 'DisplayVersion')
+    if ([string]::IsNullOrWhiteSpace($displayVersion)) { $displayVersion = [string](& $read 'ReleaseId') }
+
+    $installDate = $null
+    $it = & $read 'InstallTime'
+    if ($null -ne $it) {
+        try { $installDate = [DateTime]::FromFileTimeUtc([int64]$it).ToLocalTime() } catch {}
+    }
+    if ($null -eq $installDate) {
+        $id = & $read 'InstallDate'
+        if ($null -ne $id) {
+            try { $installDate = ([DateTime]'1970-01-01Z').ToUniversalTime().AddSeconds([double]$id).ToLocalTime() } catch {}
+        }
+    }
+
+    $osArch = 'x86'
+    $nativeArch = [string]$env:PROCESSOR_ARCHITEW6432
+    if ([string]::IsNullOrEmpty($nativeArch)) { $nativeArch = [string]$env:PROCESSOR_ARCHITECTURE }
+    switch -Regex ($nativeArch) {
+        'ARM64' { $osArch = 'ARM64' }
+        'AMD64' { $osArch = 'x64' }
+        default { if ([Environment]::Is64BitOperatingSystem) { $osArch = 'x64' } }
+    }
+
+    $lastBoot = $null
+    try {
+        $os = Get-CimInstance -ClassName Win32_OperatingSystem -OperationTimeoutSec 20 -ErrorAction Stop
+        $lastBoot = $os.LastBootUpTime
+    } catch {}
+
+    $fullBuild = [string]$build
+    if ($ubrInt -ge 0) { $fullBuild = [string]$build + '.' + [string]$ubrInt }
+
+    return [PSCustomObject]@{
+        ProductName      = $product
+        Family           = $family
+        EditionId        = [string](& $read 'EditionID')
+        InstallationType = $installType
+        DisplayVersion   = $displayVersion
+        Build            = $build
+        Ubr              = $ubrInt
+        FullBuild        = $fullBuild
+        Architecture     = $osArch
+        Is64BitProcess   = [Environment]::Is64BitProcess
+        InstallDate      = $installDate
+        LastBoot         = $lastBoot
+        Summary          = ($product + ' ' + $displayVersion + ' (build ' + $fullBuild + ', ' + $osArch + ')').Replace('  ', ' ')
+    }
+}
+# <<< COMPONENT components/shared/Toolkit-OsInfo.ps1
+
+# >>> COMPONENT components/shared/Toolkit-PowerSource.ps1
+# ============================================================================
+# Component : Toolkit-PowerSource
+# Version   : 1.0.0
+# Requires  : Windows PowerShell 5.1 or PowerShell 7.x, Set-StrictMode 2.0 safe
+# Depends on: nothing (read-only CIM)
+# Purpose   : Is the PC on mains power? Long servicing (DISM, feature updates,
+#             firmware or Secure Boot changes) must not run on battery.
+#               Get-ToolkitPowerSource
+#             State: OnAc | OnBattery | NoBattery | Unknown
+#             Sources, first that answers wins:
+#               1. root\wmi BatteryStatus.PowerOnline (what the battery driver
+#                  reports; true when on AC)
+#               2. Win32_Battery.BatteryStatus. Per the Win32_Battery
+#                  documentation: 1 = discharging ("Other"), 2 = on AC
+#                  ("Unknown" in the enum, documented as "the system has access
+#                  to AC"), 3 = fully charged, 4 = low, 5 = critical,
+#                  6-9 = charging, 10 = undefined, 11 = partially charged.
+# Fix       : The earlier Secure Boot copy did not count 3 (fully charged) or
+#             11 as AC, so a laptop on AC with a full battery was "Unknown".
+# Source    : Get-PowerSourceStatus (Secure Boot 2023 Audit & Enroll) and
+#             Test-PowerAndDisk (System Repair Toolkit).
+# ============================================================================
+Set-StrictMode -Version 2.0
+
+function Get-ToolkitPowerSource {
+    [CmdletBinding()]
+    param()
+    $charge = -1
+    $batteries = @()
+    try {
+        $batteries = @(Get-CimInstance -ClassName Win32_Battery -OperationTimeoutSec 20 -ErrorAction Stop)
+    } catch {
+        return [PSCustomObject]@{ State = 'Unknown'; ChargePercent = -1; Detail = 'Win32_Battery could not be read: ' + $_.Exception.Message; Source = 'Win32_Battery' }
+    }
+    if ($batteries.Count -eq 0) {
+        return [PSCustomObject]@{ State = 'NoBattery'; ChargePercent = -1; Detail = 'No battery found (desktop or virtual machine, on mains power).'; Source = 'Win32_Battery' }
+    }
+    foreach ($b in $batteries) {
+        $p = $b.PSObject.Properties['EstimatedChargeRemaining']
+        if ($null -ne $p -and $null -ne $p.Value) { $charge = [int]$p.Value; break }
+    }
+
+    try {
+        $ws = @(Get-CimInstance -Namespace 'root\wmi' -ClassName BatteryStatus -OperationTimeoutSec 20 -ErrorAction Stop)
+        $online = @($ws | ForEach-Object { $_.PSObject.Properties['PowerOnline'] } | Where-Object { $null -ne $_ -and $null -ne $_.Value } | ForEach-Object { [bool]$_.Value })
+        if ($online.Count -gt 0) {
+            if ($online -contains $true) {
+                return [PSCustomObject]@{ State = 'OnAc'; ChargePercent = $charge; Detail = 'On AC power.'; Source = 'root\wmi BatteryStatus' }
+            }
+            return [PSCustomObject]@{ State = 'OnBattery'; ChargePercent = $charge; Detail = 'Running on battery.'; Source = 'root\wmi BatteryStatus' }
+        }
+    } catch {}
+
+    $codes = @($batteries | ForEach-Object { $_.PSObject.Properties['BatteryStatus'] } | Where-Object { $null -ne $_ -and $null -ne $_.Value } | ForEach-Object { [int]$_.Value })
+    $onAc = @($codes | Where-Object { $_ -in @(2, 3, 6, 7, 8, 9, 11) }).Count -gt 0
+    $onBattery = @($codes | Where-Object { $_ -in @(1, 4, 5) }).Count -gt 0
+    if ($onAc) {
+        return [PSCustomObject]@{ State = 'OnAc'; ChargePercent = $charge; Detail = 'On AC power.'; Source = 'Win32_Battery' }
+    }
+    if ($onBattery) {
+        return [PSCustomObject]@{ State = 'OnBattery'; ChargePercent = $charge; Detail = 'Running on battery.'; Source = 'Win32_Battery' }
+    }
+    return [PSCustomObject]@{ State = 'Unknown'; ChargePercent = $charge; Detail = 'Battery present but the power source could not be determined.'; Source = 'Win32_Battery' }
+}
+# <<< COMPONENT components/shared/Toolkit-PowerSource.ps1
+
+# >>> COMPONENT components/shared/Toolkit-PendingReboot.ps1
+# ============================================================================
+# Component : Toolkit-PendingReboot
+# Version   : 1.1.0
+# Requires  : Windows PowerShell 5.1 or PowerShell 7.x, Set-StrictMode 2.0 safe
+# Depends on: core/Toolkit-SafeHelpers.ps1 1.1.0 (Test-ToolkitRegistryKey, so a
+#             32-bit host sees the 64-bit servicing keys)
+# Purpose   : One shared answer to "does Windows need a restart before we do
+#             more servicing?".
+#               Get-ToolkitPendingReboot [-IncludeFirmware]
+#             RebootPending is $true only for signals that really mean the
+#             servicing stack or Windows Update is waiting for a restart:
+#               - CBS RebootPending / RebootInProgress / PackagesPending keys
+#               - Windows Update Auto Update\RebootRequired key
+#               - %SystemRoot%\WinSxS\pending.xml
+#               - a pending computer rename
+#               - (-IncludeFirmware) a firmware device reporting
+#                 ConfigManagerErrorCode 14 (CM_PROB_NEED_RESTART)
+#             PendingFileRenameOperations is reported separately and does NOT
+#             set RebootPending: many installers and antivirus products leave
+#             entries there permanently, so on its own it causes false alarms.
+#             ActiveServicing lists servicing processes that are running now
+#             (TiWorker, TrustedInstaller, dism, DismHost).
+# Source    : Merged from Get-PendingRebootAndServicingState (Audit Mode),
+#             Test-PendingRebootAndFirmwareGate (Secure Boot) and
+#             Test-DiskAndReboot (System Repair Toolkit).
+# ============================================================================
+Set-StrictMode -Version 2.0
+
+function Get-ToolkitPendingReboot {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $false)]
+        [switch]$IncludeFirmware
+    )
+    $reasons = New-Object System.Collections.Generic.List[string]
+    $cbs = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing'
+    foreach ($k in @('RebootPending', 'RebootInProgress', 'PackagesPending')) {
+        if (Test-ToolkitRegistryKey -Path ($cbs + '\' + $k)) { $reasons.Add('Component Based Servicing: ' + $k) }
+    }
+    if (Test-ToolkitRegistryKey -Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\WindowsUpdate\Auto Update\RebootRequired') {
+        $reasons.Add('Windows Update: RebootRequired')
+    }
+    try {
+        if (Test-Path -LiteralPath (Join-Path $env:SystemRoot 'WinSxS\pending.xml')) { $reasons.Add('WinSxS\pending.xml present') }
+    } catch {}
+
+    try {
+        $active = (Get-ItemProperty -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Control\ComputerName\ActiveComputerName' -Name ComputerName -ErrorAction Stop).ComputerName
+        $next   = (Get-ItemProperty -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Control\ComputerName\ComputerName' -Name ComputerName -ErrorAction Stop).ComputerName
+        if (-not [string]::IsNullOrEmpty($next) -and $active -ne $next) { $reasons.Add('Computer rename pending (' + $active + ' -> ' + $next + ')') }
+    } catch {}
+
+    $firmwarePending = $false
+    if ($IncludeFirmware) {
+        try {
+            foreach ($d in @(Get-CimInstance -ClassName Win32_PnPEntity -Filter "PNPClass='Firmware'" -OperationTimeoutSec 30 -ErrorAction Stop)) {
+                $p = $d.PSObject.Properties['ConfigManagerErrorCode']
+                if ($null -ne $p -and $null -ne $p.Value -and [int]$p.Value -eq 14) { $firmwarePending = $true }
+            }
+        } catch {}
+        if ($firmwarePending) { $reasons.Add('Firmware device needs a restart (ConfigManagerErrorCode 14)') }
+    }
+
+    $pfroCount = 0
+    try {
+        $sm = Get-ItemProperty -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager' -ErrorAction Stop
+        foreach ($name in @('PendingFileRenameOperations', 'PendingFileRenameOperations2')) {
+            $p = $sm.PSObject.Properties[$name]
+            if ($null -ne $p -and $null -ne $p.Value) {
+                $pfroCount += @($p.Value | Where-Object { -not [string]::IsNullOrWhiteSpace([string]$_) }).Count
+            }
+        }
+    } catch {}
+
+    $activeServicing = New-Object System.Collections.Generic.List[string]
+    foreach ($n in @('TiWorker', 'TrustedInstaller', 'dism', 'DismHost')) {
+        if (@(Get-Process -Name $n -ErrorAction SilentlyContinue).Count -gt 0) { $activeServicing.Add($n) }
+    }
+
+    return [PSCustomObject]@{
+        RebootPending          = ($reasons.Count -gt 0)
+        Reasons                = [string[]]$reasons.ToArray()
+        FirmwarePending        = $firmwarePending
+        PendingFileRenameCount = $pfroCount
+        ActiveServicing        = [string[]]$activeServicing.ToArray()
+    }
+}
+# <<< COMPONENT components/shared/Toolkit-PendingReboot.ps1
+
+# >>> COMPONENT components/shared/Toolkit-BitLockerStatus.ps1
+# ============================================================================
+# Component : Toolkit-BitLockerStatus
+# Version   : 1.1.0
+# Requires  : Windows PowerShell 5.1 or PowerShell 7.x, Set-StrictMode 2.0 safe,
+#             Administrator for full detail (Win32_EncryptableVolume)
+# Depends on: nothing (read-only; it never suspends or changes BitLocker)
+# Purpose   : One shared, read-only BitLocker state for a volume, so every tool
+#             gives the same answer before a reboot, firmware, Secure Boot or
+#             Sysprep step.
+#               Get-ToolkitBitLockerState [-MountPoint C:]
+#             Sources, first that answers wins:
+#               1. Win32_EncryptableVolume (root\CIMV2\Security\
+#                  MicrosoftVolumeEncryption): GetProtectionStatus,
+#                  GetConversionStatus, GetKeyProtectors, GetKeyProtectorType,
+#                  GetSuspendCount. Needs Administrator.
+#               2. Get-BitLockerVolume (BitLocker module, Windows PowerShell 5.1
+#                  and PowerShell 7 on editions that include BitLocker).
+#             manage-bde text is not parsed: it is translated on non-English
+#             Windows, which made earlier copies misread the state.
+#
+#   Result fields
+#     MountPoint, Found, ProtectionOn ($true/$false/$null), Protection
+#     (On | Off | Suspended | Unknown), ConversionStatus (FullyDecrypted,
+#     FullyEncrypted, EncryptionInProgress, DecryptionInProgress,
+#     EncryptionPaused, DecryptionPaused, Unknown), EncryptionPercent,
+#     SuspendCount (reboots left before protection resumes, -1 unknown),
+#     KeyProtectors (TPM, TpmPin, TpmStartupKey, TpmPinStartupKey,
+#     RecoveryPassword, ExternalKey, PublicKey, Passphrase, TpmCertificate,
+#     CngProtector), HasRecoveryPassword, HasPreBootPin, RequiresBootInput
+#     (1.1.0: $true when a PIN, startup key or passphrase protector means
+#     someone must be present at the next boot), Source, Error
+# Source    : Merged from Get-BitLockerStatusFromCim / -FromModule (Secure Boot),
+#             Get-SystemDriveBitLockerSummary (DiskCheck),
+#             Get-FixedVolumeBitLockerState (Audit Mode) and
+#             Test-BitLockerPreBootPin (System Repair Toolkit).
+# ============================================================================
+Set-StrictMode -Version 2.0
+
+function ConvertTo-ToolkitKeyProtectorName {
+    param([int]$Type)
+    switch ($Type) {
+        1 { return 'TPM' }
+        2 { return 'ExternalKey' }
+        3 { return 'RecoveryPassword' }
+        4 { return 'TpmPin' }
+        5 { return 'TpmStartupKey' }
+        6 { return 'TpmPinStartupKey' }
+        7 { return 'PublicKey' }
+        8 { return 'Passphrase' }
+        9 { return 'TpmCertificate' }
+        10 { return 'CngProtector' }
+        default { return 'Unknown' }
+    }
+}
+
+function Get-ToolkitBitLockerState {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $false)]
+        [ValidatePattern('^[A-Za-z]:$')]
+        [string]$MountPoint = $env:SystemDrive
+    )
+    $r = [ordered]@{
+        MountPoint          = $MountPoint.ToUpperInvariant()
+        Found               = $false
+        ProtectionOn        = $null
+        Protection          = 'Unknown'
+        ConversionStatus    = 'Unknown'
+        EncryptionPercent   = -1
+        SuspendCount        = -1
+        KeyProtectors       = [string[]]@()
+        HasRecoveryPassword = $false
+        HasPreBootPin       = $false
+        RequiresBootInput   = $false
+        Source              = ''
+        Error               = ''
+    }
+    $convNames = @('FullyDecrypted', 'FullyEncrypted', 'EncryptionInProgress', 'DecryptionInProgress', 'EncryptionPaused', 'DecryptionPaused')
+
+    # 1. Win32_EncryptableVolume
+    $vol = $null
+    try {
+        $filter = "DriveLetter='" + $r.MountPoint + "'"
+        $vol = @(Get-CimInstance -Namespace 'root\CIMV2\Security\MicrosoftVolumeEncryption' -ClassName Win32_EncryptableVolume -Filter $filter -OperationTimeoutSec 30 -ErrorAction Stop) | Select-Object -First 1
+    } catch {
+        $r.Error = $_.Exception.Message
+    }
+    if ($null -ne $vol) {
+        $r.Found = $true
+        $r.Source = 'Win32_EncryptableVolume'
+        try {
+            $ps = Invoke-CimMethod -InputObject $vol -MethodName GetProtectionStatus -ErrorAction Stop
+            if ($ps.ReturnValue -eq 0) {
+                if ([int]$ps.ProtectionStatus -eq 1) { $r.ProtectionOn = $true; $r.Protection = 'On' }
+                elseif ([int]$ps.ProtectionStatus -eq 0) { $r.ProtectionOn = $false; $r.Protection = 'Off' }
+            }
+        } catch {}
+        try {
+            $cs = Invoke-CimMethod -InputObject $vol -MethodName GetConversionStatus -ErrorAction Stop
+            if ($cs.ReturnValue -eq 0) {
+                $c = [int]$cs.ConversionStatus
+                if ($c -ge 0 -and $c -lt $convNames.Count) { $r.ConversionStatus = $convNames[$c] }
+                $r.EncryptionPercent = [int]$cs.EncryptionPercentage
+            }
+        } catch {}
+        try {
+            $sc = Invoke-CimMethod -InputObject $vol -MethodName GetSuspendCount -ErrorAction Stop
+            if ($sc.ReturnValue -eq 0) { $r.SuspendCount = [int]$sc.SuspendCount }
+        } catch {}
+        try {
+            $kp = Invoke-CimMethod -InputObject $vol -MethodName GetKeyProtectors -ErrorAction Stop
+            $names = New-Object System.Collections.Generic.List[string]
+            if ($kp.ReturnValue -eq 0) {
+                foreach ($id in @($kp.VolumeKeyProtectorID)) {
+                    if ([string]::IsNullOrEmpty([string]$id)) { continue }
+                    try {
+                        $kt = Invoke-CimMethod -InputObject $vol -MethodName GetKeyProtectorType -Arguments @{ VolumeKeyProtectorID = [string]$id } -ErrorAction Stop
+                        if ($kt.ReturnValue -eq 0) { $names.Add((ConvertTo-ToolkitKeyProtectorName -Type ([int]$kt.KeyProtectorType))) }
+                    } catch {}
+                }
+            }
+            $r.KeyProtectors = [string[]]$names.ToArray()
+        } catch {}
+    } else {
+        # 2. BitLocker module
+        try {
+            if (Get-Command -Name Get-BitLockerVolume -ErrorAction SilentlyContinue) {
+                $bv = Get-BitLockerVolume -MountPoint $r.MountPoint -ErrorAction Stop
+                if ($null -ne $bv) {
+                    $r.Found = $true
+                    $r.Source = 'Get-BitLockerVolume'
+                    $r.Error = ''
+                    $prot = [string]$bv.ProtectionStatus
+                    if ($prot -eq 'On') { $r.ProtectionOn = $true; $r.Protection = 'On' }
+                    elseif ($prot -eq 'Off') { $r.ProtectionOn = $false; $r.Protection = 'Off' }
+                    $vs = [string]$bv.VolumeStatus
+                    if ($convNames -contains $vs) { $r.ConversionStatus = $vs }
+                    try { $r.EncryptionPercent = [int]$bv.EncryptionPercentage } catch {}
+                    $names = New-Object System.Collections.Generic.List[string]
+                    foreach ($k in @($bv.KeyProtector)) {
+                        if ($null -eq $k) { continue }
+                        switch ([string]$k.KeyProtectorType) {
+                            'Tpm'                      { $names.Add('TPM') }
+                            'TpmPin'                   { $names.Add('TpmPin') }
+                            'TpmStartupKey'            { $names.Add('TpmStartupKey') }
+                            'TpmPinStartupKey'         { $names.Add('TpmPinStartupKey') }
+                            'RecoveryPassword'         { $names.Add('RecoveryPassword') }
+                            'NumericalPassword'        { $names.Add('RecoveryPassword') }
+                            'ExternalKey'              { $names.Add('ExternalKey') }
+                            'Password'                 { $names.Add('Passphrase') }
+                            'TpmNetworkKey'            { $names.Add('TpmCertificate') }
+                            'AdAccountOrGroup'         { $names.Add('CngProtector') }
+                            default                    { $names.Add([string]$k.KeyProtectorType) }
+                        }
+                    }
+                    $r.KeyProtectors = [string[]]$names.ToArray()
+                }
+            }
+        } catch {
+            if ([string]::IsNullOrEmpty($r.Error)) { $r.Error = $_.Exception.Message }
+        }
+    }
+
+    $r.HasRecoveryPassword = (@($r.KeyProtectors) -contains 'RecoveryPassword')
+    $r.HasPreBootPin = ((@($r.KeyProtectors) -contains 'TpmPin') -or (@($r.KeyProtectors) -contains 'TpmPinStartupKey'))
+    foreach ($kpName in @('TpmPin', 'TpmStartupKey', 'TpmPinStartupKey', 'ExternalKey', 'Passphrase')) {
+        if (@($r.KeyProtectors) -contains $kpName) { $r.RequiresBootInput = $true }
+    }
+    # Protection off on an encrypted volume that still has protectors = suspended
+    if ($r.ProtectionOn -eq $false -and $r.ConversionStatus -ne 'FullyDecrypted' -and $r.ConversionStatus -ne 'Unknown' -and @($r.KeyProtectors).Count -gt 0) {
+        $r.Protection = 'Suspended'
+    }
+    return [PSCustomObject]$r
+}
+# <<< COMPONENT components/shared/Toolkit-BitLockerStatus.ps1
 
 # >>> COMPONENT components/shared/Toolkit-ScrollbackReplay.ps1
 # ============================================================================
@@ -1982,7 +2424,7 @@ function Stop-ToolkitLog {
 # >>> COMPONENT components/SecureBoot-Common.ps1
 # ============================================================================
 # Component : SecureBoot-Common
-# Version   : 4.0.0
+# Version   : 4.1.0
 # Requires  : Windows PowerShell 5.1, Set-StrictMode 2.0 safe
 # Depends on: components/shared/Toolkit-SafeHelpers.ps1, Toolkit-SessionGuards.ps1,
 #             Toolkit-Activity.ps1
@@ -2088,20 +2530,6 @@ function Write-SbLegacyBiosRedirect {
     $script:ExitCode = 3
 }
 
-function Get-RegValueSafe {
-    param(
-        [string]$Path,
-        [string]$Name
-    )
-    try {
-        $item = Get-ItemProperty -LiteralPath $Path -Name $Name -ErrorAction Stop
-        if ($null -ne $item -and ($item.PSObject.Properties.Name -contains $Name)) {
-            return $item.$Name
-        }
-    } catch { }
-    return $null
-}
-
 function ConvertTo-UInt32Safe {
     param($Value)
     if ($null -eq $Value) { return $null }
@@ -2148,40 +2576,24 @@ function Get-SecureBootErrorDescription {
 }
 
 function Get-SbOsInfo {
-    $cv = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion'
-    $productName = [string](Get-RegValueSafe -Path $cv -Name 'ProductName')
-    $displayVer  = [string](Get-RegValueSafe -Path $cv -Name 'DisplayVersion')
-    $releaseId   = [string](Get-RegValueSafe -Path $cv -Name 'ReleaseId')
-    $buildStr    = [string](Get-RegValueSafe -Path $cv -Name 'CurrentBuildNumber')
-    $ubr         = Get-RegValueSafe -Path $cv -Name 'UBR'
-
-    $buildNum = 0
-    [void][int]::TryParse($buildStr, [ref]$buildNum)
-    if ($buildNum -le 0) {
-        try { $buildNum = [int][System.Environment]::OSVersion.Version.Build } catch { $buildNum = 0 }
+    # Adapter over the shared Get-ToolkitOsInfo (components/shared/Toolkit-OsInfo.ps1),
+    # which reads the 64-bit CurrentVersion key and corrects the "Windows 10" ProductName
+    # on Windows 11. Keeps the field names the Secure Boot scripts already use.
+    $o = Get-ToolkitOsInfo
+    $buildNum = [int]$o.Build
+    $verLabel = [string]$o.DisplayVersion
+    if ([string]::IsNullOrEmpty($verLabel)) {
+        $verLabel = $(if ($buildNum -eq 10240) { '1507' } else { 'Build ' + $buildNum })
     }
-    $verLabel = if (-not [string]::IsNullOrEmpty($displayVer)) {
-        $displayVer
-    } elseif (-not [string]::IsNullOrEmpty($releaseId)) {
-        $releaseId
-    } elseif ($buildNum -eq 10240) {
-        '1507'
-    } else {
-        "Build $buildNum"
-    }
-    $osFamily = if ($buildNum -ge 22000) { 'Windows 11' } elseif ($buildNum -ge 10240) { 'Windows 10' } else { 'Windows (Legacy)' }
-    if ($buildNum -ge 22000 -and $productName -match '^Windows 10\b') {
-        $productName = $productName -replace '^Windows 10\b', 'Windows 11'
-    }
-    if ([string]::IsNullOrEmpty($productName)) { $productName = $osFamily }
-
+    $arch = 'Unknown'
+    if ($env:PROCESSOR_ARCHITEW6432) { $arch = $env:PROCESSOR_ARCHITEW6432 } elseif ($env:PROCESSOR_ARCHITECTURE) { $arch = $env:PROCESSOR_ARCHITECTURE }
     return New-Object PSObject -Property @{
-        ProductName = $productName
+        ProductName = [string]$o.ProductName
         Version     = $verLabel
         BuildNumber = $buildNum
-        FullBuild   = if ($null -ne $ubr) { "$buildNum.$ubr" } else { "$buildNum" }
-        Arch        = if ($env:PROCESSOR_ARCHITECTURE) { $env:PROCESSOR_ARCHITECTURE } else { 'Unknown' }
-        IsWin11     = ($buildNum -ge 22000)
+        FullBuild   = [string]$o.FullBuild
+        Arch        = $arch
+        IsWin11     = ($buildNum -ge 22000 -and [string]$o.Family -ne 'Windows Server')
     }
 }
 
@@ -2189,7 +2601,7 @@ function Get-SecureBootStateSafe {
     # Firmware type first: HKLM\SYSTEM\CurrentControlSet\Control\PEFirmwareType is 1 for
     # Legacy BIOS and 2 for UEFI. On Legacy BIOS the SecureBoot\State key can still exist
     # with UEFISecureBootEnabled = 0, so it must not be read as "UEFI, Secure Boot off".
-    $peFw = Get-RegValueSafe -Path 'HKLM:\SYSTEM\CurrentControlSet\Control' -Name 'PEFirmwareType'
+    $peFw = Get-ToolkitRegValue -Path 'HKLM:\SYSTEM\CurrentControlSet\Control' -Name 'PEFirmwareType'
     if ($null -ne $peFw -and [int]$peFw -eq 1) {
         return New-Object PSObject -Property @{ Supported = $false; Enabled = $false; Source = 'PEFirmwareType=1 (Legacy BIOS)' }
     }
@@ -2201,7 +2613,7 @@ function Get-SecureBootStateSafe {
     } catch { }
 
     # Layer 2: SecureBoot\State registry value, then PEFirmwareType = 2 (UEFI)
-    $sbRegVal = Get-RegValueSafe -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\SecureBoot\State' -Name 'UEFISecureBootEnabled'
+    $sbRegVal = Get-ToolkitRegValue -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\SecureBoot\State' -Name 'UEFISecureBootEnabled'
     if ($null -ne $sbRegVal) {
         return New-Object PSObject -Property @{ Supported = $true; Enabled = ([int]$sbRegVal -eq 1); Source = 'Registry UEFISecureBootEnabled' }
     }
@@ -2238,133 +2650,31 @@ function Get-SecureBootTaskSafe {
     return New-Object PSObject -Property @{ Exists = $false; Disabled = $false; State = 'NotFound'; Source = 'None' }
 }
 
-function New-BitLockerResult {
-    param(
-        [bool]$Active,
-        [string]$State,
-        [string]$Detail,
-        $HasRecoveryPassword,
-        [string]$Source
-    )
-    return New-Object PSObject -Property @{
-        Active              = $Active
-        State               = $State
-        Detail              = $Detail
-        HasRecoveryPassword = $HasRecoveryPassword
-        Source              = $Source
-    }
-}
-
-function Get-BitLockerStatusFromModule {
-    param([string]$Drive)
-    try {
-        Import-Module BitLocker -DisableNameChecking -Verbose:$false -WarningAction SilentlyContinue -ErrorAction Stop
-        $vol = Get-BitLockerVolume -MountPoint $Drive -ErrorAction Stop
-        if ($null -eq $vol) { return $null }
-
-        $protStr = [string]$vol.ProtectionStatus
-        $active  = ($protStr -eq 'On' -or $protStr -eq '1')
-        $state   = if ($active) { 'On' } else { 'OffOrSuspended' }
-        $detail  = ([string]$vol.VolumeStatus) + ' / Protection: ' + $protStr
-        $hasRec  = $null
-        if ($vol.PSObject.Properties.Name -contains 'KeyProtector') {
-            $kps = @($vol.KeyProtector)
-            $hasRec = (@($kps | Where-Object { $null -ne $_ -and ($_.PSObject.Properties.Name -contains 'KeyProtectorType') -and ([string]$_.KeyProtectorType) -eq 'RecoveryPassword' }).Count -gt 0)
-        }
-        return (New-BitLockerResult -Active $active -State $state -Detail $detail -HasRecoveryPassword $hasRec -Source 'BitLockerModule')
-    } catch {
-        return $null
-    }
-}
-
-function Get-BitLockerStatusFromCim {
-    param([string]$Drive)
-    try {
-        $filter = "DriveLetter='" + $Drive.Replace("'", "''") + "'"
-        $encVol = @(Get-CimInstance -Namespace 'root\CIMV2\Security\MicrosoftVolumeEncryption' -ClassName 'Win32_EncryptableVolume' -Filter $filter -ErrorAction Stop) | Select-Object -First 1
-        if ($null -eq $encVol) { return $null }
-
-        $psCode = 2
-        try {
-            $psRes = Invoke-CimMethod -InputObject $encVol -MethodName 'GetProtectionStatus' -ErrorAction Stop
-            if ($null -ne $psRes -and ($psRes.PSObject.Properties.Name -contains 'ReturnValue') -and $psRes.ReturnValue -eq 0 -and ($psRes.PSObject.Properties.Name -contains 'ProtectionStatus')) {
-                $psCode = [int]$psRes.ProtectionStatus
-            }
-        } catch {
-            if ($encVol.PSObject.Properties.Name -contains 'ProtectionStatus') {
-                $psCode = [int]$encVol.ProtectionStatus
-            }
-        }
-
-        $csCode = -1
-        try {
-            $csRes = Invoke-CimMethod -InputObject $encVol -MethodName 'GetConversionStatus' -ErrorAction Stop
-            if ($null -ne $csRes -and ($csRes.PSObject.Properties.Name -contains 'ReturnValue') -and $csRes.ReturnValue -eq 0 -and ($csRes.PSObject.Properties.Name -contains 'ConversionStatus')) {
-                $csCode = [int]$csRes.ConversionStatus
-            }
-        } catch { }
-
-        $csText = switch ($csCode) {
-            0 { 'FullyDecrypted' }
-            1 { 'FullyEncrypted' }
-            2 { 'EncryptionInProgress' }
-            3 { 'DecryptionInProgress' }
-            4 { 'EncryptionPaused' }
-            5 { 'DecryptionPaused' }
-            default { 'VolumeStateUnknown' }
-        }
-
-        $hasRec = $null
-        try {
-            $kpRes = Invoke-CimMethod -InputObject $encVol -MethodName 'GetKeyProtectors' -Arguments @{ KeyProtectorType = [uint32]3 } -ErrorAction Stop
-            if ($null -ne $kpRes -and ($kpRes.PSObject.Properties.Name -contains 'ReturnValue') -and $kpRes.ReturnValue -eq 0 -and ($kpRes.PSObject.Properties.Name -contains 'VolumeKeyProtectorID')) {
-                $ids = @($kpRes.VolumeKeyProtectorID | Where-Object { -not [string]::IsNullOrEmpty($_) })
-                $hasRec = ($ids.Count -gt 0)
-            }
-        } catch { }
-
-        if ($psCode -eq 1) {
-            return (New-BitLockerResult -Active $true -State 'On' -Detail "$csText / Protection: On (Win32_EncryptableVolume)" -HasRecoveryPassword $hasRec -Source 'Win32_EncryptableVolume')
-        }
-        if ($psCode -eq 0) {
-            return (New-BitLockerResult -Active $false -State 'OffOrSuspended' -Detail "$csText / Protection: Off or Suspended (Win32_EncryptableVolume)" -HasRecoveryPassword $hasRec -Source 'Win32_EncryptableVolume')
-        }
-        return (New-BitLockerResult -Active $false -State 'Unknown' -Detail "$csText / Protection: Unknown (Win32_EncryptableVolume)" -HasRecoveryPassword $hasRec -Source 'Win32_EncryptableVolume')
-    } catch {
-        return $null
-    }
-}
-
-function Get-BitLockerStatusFromManageBde {
-    param([string]$Drive)
-    try {
-        $bdeExe = Join-Path ([Environment]::SystemDirectory) 'manage-bde.exe'
-        if (-not (Test-Path -LiteralPath $bdeExe)) { return $null }
-        $bde = (@((Invoke-ToolkitNativeCommand -FilePath $bdeExe -Arguments @('-status', $Drive)).Output) -join "`n")
-        if ($bde -match 'Protection On') {
-            return (New-BitLockerResult -Active $true -State 'On' -Detail 'Protection On (manage-bde)' -HasRecoveryPassword $null -Source 'manage-bde')
-        }
-        if ($bde -match 'Protection Off') {
-            return (New-BitLockerResult -Active $false -State 'OffOrSuspended' -Detail 'Protection Off/Suspended (manage-bde)' -HasRecoveryPassword $null -Source 'manage-bde')
-        }
-        return (New-BitLockerResult -Active $false -State 'Unknown' -Detail 'Unrecognized manage-bde output (localized or restricted)' -HasRecoveryPassword $null -Source 'manage-bde')
-    } catch {
-        return $null
-    }
-}
-
 function Get-SbBitLockerStatus {
+    # Adapter over the shared, read-only Get-ToolkitBitLockerState
+    # (components/shared/Toolkit-BitLockerStatus.ps1: Win32_EncryptableVolume first, then
+    # Get-BitLockerVolume; it never parses translated manage-bde text). Returns the shape
+    # the Secure Boot gates use:
+    #   Active ($true = protection on), State (On | OffOrSuspended | Unknown), Detail,
+    #   HasRecoveryPassword ($true/$false, $null when unknown), RequiresBootInput, Source
     param([string]$Drive)
-    $res = Get-BitLockerStatusFromModule -Drive $Drive
-    if ($null -ne $res) { return $res }
-
-    $res = Get-BitLockerStatusFromCim -Drive $Drive
-    if ($null -ne $res) { return $res }
-
-    $res = Get-BitLockerStatusFromManageBde -Drive $Drive
-    if ($null -ne $res) { return $res }
-
-    return (New-BitLockerResult -Active $false -State 'Unknown' -Detail 'Unable to query encryption state' -HasRecoveryPassword $null -Source 'None')
+    $b = Get-ToolkitBitLockerState -MountPoint $Drive
+    $state = 'Unknown'
+    if ($b.ProtectionOn -eq $true) { $state = 'On' }
+    elseif ($b.Protection -eq 'Off' -or $b.Protection -eq 'Suspended') { $state = 'OffOrSuspended' }
+    $detail = 'Unable to query encryption state'
+    if ($b.Found) { $detail = [string]$b.ConversionStatus + ' / Protection: ' + [string]$b.Protection + ' (' + [string]$b.Source + ')' }
+    elseif (-not [string]::IsNullOrEmpty([string]$b.Error)) { $detail = $detail + ': ' + [string]$b.Error }
+    $hasRec = $null
+    if ($b.Found) { $hasRec = [bool]$b.HasRecoveryPassword }
+    return New-Object PSObject -Property @{
+        Active              = ($state -eq 'On')
+        State               = $state
+        Detail              = $detail
+        HasRecoveryPassword = $hasRec
+        RequiresBootInput   = [bool]$b.RequiresBootInput
+        Source              = [string]$b.Source
+    }
 }
 
 function Get-UefiCertInventory {
@@ -2453,8 +2763,8 @@ function Get-SbFirmwareInfo {
         }
     } catch { }
     if ([string]::IsNullOrEmpty($ver)) {
-        $ver  = [string](Get-RegValueSafe -Path 'HKLM:\HARDWARE\DESCRIPTION\System\BIOS' -Name 'BIOSVersion')
-        $date = [string](Get-RegValueSafe -Path 'HKLM:\HARDWARE\DESCRIPTION\System\BIOS' -Name 'BIOSReleaseDate')
+        $ver  = [string](Get-ToolkitRegValue -Path 'HKLM:\HARDWARE\DESCRIPTION\System\BIOS' -Name 'BIOSVersion')
+        $date = [string](Get-ToolkitRegValue -Path 'HKLM:\HARDWARE\DESCRIPTION\System\BIOS' -Name 'BIOSReleaseDate')
     }
     return New-Object PSObject -Property @{ Version = $ver; Date = $date }
 }
@@ -2481,10 +2791,12 @@ function Write-SbBanner {
 # >>> COMPONENT components/SecureBoot-Enroll.ps1
 # ============================================================================
 # Component : SecureBoot-Enroll
-# Version   : 4.0.0
+# Version   : 4.1.0
 # Requires  : Windows PowerShell 5.1, Set-StrictMode 2.0 safe
 # Depends on: SecureBoot-Common.ps1, components/shared/Toolkit-SafeHelpers.ps1,
-#             Toolkit-Confirm.ps1 (Read-ToolkitTypedConfirmation)
+#             Toolkit-Confirm.ps1 (Read-ToolkitTypedConfirmation; APPLY, and
+#             CONTINUE on battery), Toolkit-PendingReboot.ps1,
+#             Toolkit-PowerSource.ps1
 # Purpose   : Guided Secure Boot 2023 certificate enrollment. Read-only gates
 #             run first (UEFI, Secure Boot, SetupMode, task and payload,
 #             pending restart, firmware age, power, BitLocker plan). Nothing is
@@ -2550,32 +2862,6 @@ function Suspend-SbBitLocker {
     return $false
 }
 
-function Get-PowerSourceStatus {
-    try {
-        $bats = @(Get-CimInstance -ClassName 'Win32_Battery' -ErrorAction Stop)
-        if ($bats.Count -eq 0) {
-            return New-Object PSObject -Property @{ State = 'DesktopOrNoBattery'; Detail = 'No internal battery detected (Desktop / AC system)' }
-        }
-        $states = @($bats | ForEach-Object {
-            if ($null -ne $_ -and ($_.PSObject.Properties.Name -contains 'BatteryStatus')) { $_.BatteryStatus }
-        } | Where-Object { $null -ne $_ })
-        if ($states.Count -eq 0) {
-            return New-Object PSObject -Property @{ State = 'Unknown'; Detail = 'Battery present (status unavailable)' }
-        }
-        $hasAc    = (@($states | Where-Object { $_ -in @(2, 6, 7, 8, 9) }).Count -gt 0)
-        $hasDisch = (@($states | Where-Object { $_ -in @(1, 4, 5) }).Count -gt 0)
-        if ($hasDisch -and -not $hasAc) {
-            return New-Object PSObject -Property @{ State = 'OnBattery'; Detail = 'BATTERY POWER DETECTED (discharging - not on AC)' }
-        }
-        if ($hasAc) {
-            return New-Object PSObject -Property @{ State = 'OnAcPower'; Detail = 'AC power detected (battery connected to AC / charging)' }
-        }
-        return New-Object PSObject -Property @{ State = 'Unknown'; Detail = 'Battery present (power state indeterminate)' }
-    } catch {
-        return New-Object PSObject -Property @{ State = 'Unknown'; Detail = 'Unable to query Win32_Battery power state' }
-    }
-}
-
 function Test-UefiAndComplianceGate {
     Set-SbProgress -State 1 -Percent 15
     Write-Host '[CHECK 1/7] Verifying UEFI Secure Boot state, SetupMode, and current certificates...'
@@ -2638,11 +2924,11 @@ function Test-UefiAndComplianceGate {
 
     $sbPath      = 'HKLM:\SYSTEM\CurrentControlSet\Control\SecureBoot'
     $servPath    = 'HKLM:\SYSTEM\CurrentControlSet\Control\SecureBoot\Servicing'
-    $capable     = Get-RegValueSafe -Path $servPath -Name 'WindowsUEFICA2023Capable'
-    $status      = Get-RegValueSafe -Path $servPath -Name 'UEFICA2023Status'
-    $availCurU32 = ConvertTo-UInt32Safe -Value (Get-RegValueSafe -Path $sbPath -Name 'AvailableUpdates')
-    $availPolU32 = ConvertTo-UInt32Safe -Value (Get-RegValueSafe -Path $servPath -Name 'AvailableUpdatesPolicy')
-    $optOut      = Get-RegValueSafe -Path $sbPath -Name 'HighConfidenceOptOut'
+    $capable     = Get-ToolkitRegValue -Path $servPath -Name 'WindowsUEFICA2023Capable'
+    $status      = Get-ToolkitRegValue -Path $servPath -Name 'UEFICA2023Status'
+    $availCurU32 = ConvertTo-UInt32Safe -Value (Get-ToolkitRegValue -Path $sbPath -Name 'AvailableUpdates')
+    $availPolU32 = ConvertTo-UInt32Safe -Value (Get-ToolkitRegValue -Path $servPath -Name 'AvailableUpdatesPolicy')
+    $optOut      = Get-ToolkitRegValue -Path $sbPath -Name 'HighConfidenceOptOut'
 
     $needs3p2023    = $has3p2011 -and (-not $has3p2023 -or -not $hasOptRom2023)
     $bootMgrReady   = if ($null -ne $capable) { [int]$capable -ge 2 } else { ($status -eq 'Updated') }
@@ -2712,26 +2998,21 @@ function Test-PendingRebootAndFirmwareGate {
     Set-SbProgress -State 1 -Percent 40
     Write-Host '[CHECK 3/7] Checking pending Windows reboots and firmware capsule state...'
 
-    $pendingReboot = (Test-Path -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing\RebootPending') -or
-                     (Test-Path -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\WindowsUpdate\Auto Update\RebootRequired')
-    if ($pendingReboot) {
+    # Shared Toolkit-PendingReboot: CBS, Windows Update, pending.xml, computer rename and
+    # (-IncludeFirmware) firmware devices with ConfigManagerErrorCode 14, read from the
+    # 64-bit registry view. Pending file renames alone do not block.
+    $pr = Get-ToolkitPendingReboot -IncludeFirmware
+    $osReasons = @($pr.Reasons | Where-Object { [string]$_ -notlike 'Firmware device*' })
+    if ($osReasons.Count -gt 0) {
         Write-Host '[BLOCKED] A Windows reboot is already pending from prior updates/drivers.' -ForegroundColor Red
+        Write-Host ('          Reason: ' + ($osReasons -join '; ')) -ForegroundColor Gray
         Write-Host '          Reboot the device first so UEFI capsule/NVRAM queues are clear.' -ForegroundColor Gray
         Set-SbProgress -State 2 -Percent 100
         $script:ExitCode = 5
         return $false
     }
 
-    $fwUpdatePending = $false
-    try {
-        $fwDevs = @(Get-CimInstance -ClassName 'Win32_PnPEntity' -Filter "PNPClass='Firmware'" -ErrorAction SilentlyContinue)
-        foreach ($d in $fwDevs) {
-            if ($null -ne $d -and ($d.PSObject.Properties.Name -contains 'ConfigManagerErrorCode') -and $d.ConfigManagerErrorCode -eq 14) {
-                $fwUpdatePending = $true
-            }
-        }
-    } catch { }
-    if ($fwUpdatePending) {
+    if ($pr.FirmwarePending) {
         Write-Host '[BLOCKED] A UEFI/BIOS firmware device reports a pending restart (ConfigManagerErrorCode = 14).' -ForegroundColor Red
         Write-Host '          Complete the OEM firmware update and reboot FIRST, then re-run this script.' -ForegroundColor Gray
         Set-SbProgress -State 2 -Percent 100
@@ -2831,6 +3112,10 @@ function Invoke-BitLockerSafetyGate {
     } elseif ($bl.HasRecoveryPassword -eq $true) {
         Write-Host '    Recovery Password protector is present on this volume.' -ForegroundColor Cyan
     }
+    if ($bl.RequiresBootInput) {
+        Write-Host '    A PIN, startup key or passphrase protector is set: someone must be at the PC' -ForegroundColor Yellow
+        Write-Host '    to unlock it at each restart while the update finishes.' -ForegroundColor Yellow
+    }
     Write-Host '    Modifying Secure Boot DB/KEK or Boot Manager alters TPM PCR[7] and will' -ForegroundColor White
     Write-Host '    trigger a BitLocker Recovery Key prompt on reboot unless suspended first.' -ForegroundColor White
     Write-Host ''
@@ -2890,22 +3175,37 @@ function Invoke-BitLockerSuspension {
 
 function Invoke-PowerSourceGate {
     Set-SbProgress -State 1 -Percent 64
-    $pwr = Get-PowerSourceStatus
+    $pwr = Get-ToolkitPowerSource
 
     Write-Host ''
-    Write-Host '[CHECK 5/7] Power Source Detection & AC Power / UPS Verification'
+    Write-Host '[CHECK 5/7] Power source'
     Write-Host '----------------------------------------------------------------------------'
-    if ($pwr.State -eq 'OnBattery') {
-        Write-Host ('  [!] BATTERY WARNING: ' + $pwr.Detail) -ForegroundColor Red
-        Write-Host '      Connect reliable AC wall power BEFORE writing UEFI Secure Boot NVRAM!' -ForegroundColor Yellow
-    } else {
-        Write-Host ('  Power Telemetry : ' + $pwr.Detail) -ForegroundColor $(if ($pwr.State -eq 'OnAcPower' -or $pwr.State -eq 'DesktopOrNoBattery') {'Green'} else {'Gray'})
-    }
-    Write-Host '  WARNING: UEFI NVRAM variable writes occur during the next reboot.' -ForegroundColor Yellow
-    Write-Host '           Losing power mid-write can corrupt UEFI boot variables.' -ForegroundColor Yellow
+    Write-Host ('  Power source : ' + $pwr.Detail + ' (' + $pwr.State + ', ' + $pwr.Source + ')') -ForegroundColor $(if ($pwr.State -eq 'OnAc' -or $pwr.State -eq 'NoBattery') {'Green'} elseif ($pwr.State -eq 'OnBattery') {'Red'} else {'Gray'})
+    Write-Host '  The firmware writes the new Secure Boot variables during the next restart.' -ForegroundColor Yellow
+    Write-Host '  Losing power during that write can damage the UEFI boot variables.' -ForegroundColor Yellow
     Write-Host '----------------------------------------------------------------------------'
 
-    if (-not (Read-YesNoPrompt -Prompt 'Confirm this device is physically connected to reliable AC power / UPS?')) {
+    if ($pwr.State -eq 'OnAc' -or $pwr.State -eq 'NoBattery') {
+        Write-Host '[PASS] Mains power detected.' -ForegroundColor Green
+        Write-Host ''
+        return $true
+    }
+    if ($pwr.State -eq 'OnBattery') {
+        # Standard word for going on despite a warning (shared Toolkit-Confirm)
+        $ok = Read-ToolkitTypedConfirmation -Word 'CONTINUE' -Prompt 'This PC is on battery. Continue anyway' -Details @(
+            'Plug in the charger first if you can, then run the script again.',
+            'Type CONTINUE only if the PC will stay on mains power or a UPS through the next restart.'
+        )
+        if (-not $ok) {
+            Write-Host '[ABORTED] Connect AC power and run the script again.' -ForegroundColor Yellow
+            $script:ExitCode = 6
+            return $false
+        }
+        Write-Host '[CONFIRMED] Operator typed CONTINUE on battery power.' -ForegroundColor Yellow
+        Write-Host ''
+        return $true
+    }
+    if (-not (Read-YesNoPrompt -Prompt 'The power source could not be detected. Is this PC connected to AC power or a UPS?')) {
         Write-Host '[ABORTED] Connect reliable AC power and re-run this script.' -ForegroundColor Yellow
         $script:ExitCode = 6
         return $false
@@ -2928,7 +3228,7 @@ function Invoke-AvailableUpdatesStaging {
 
     try {
         if (-not (Test-Path -LiteralPath $sbPath)) { New-Item -Path $sbPath -Force | Out-Null }
-        $curU32 = ConvertTo-UInt32Safe -Value (Get-RegValueSafe -Path $sbPath -Name 'AvailableUpdates')
+        $curU32 = ConvertTo-UInt32Safe -Value (Get-ToolkitRegValue -Path $sbPath -Name 'AvailableUpdates')
         [uint32]$newVal = if ($null -ne $curU32) { [uint32]($curU32 -bor $TargetMask) } else { $TargetMask }
         $dwordVal = [BitConverter]::ToInt32([BitConverter]::GetBytes([uint32]$newVal), 0)
         New-ItemProperty -Path $sbPath -Name 'AvailableUpdates' -Value $dwordVal -PropertyType DWord -Force | Out-Null
@@ -2973,15 +3273,15 @@ function Invoke-AvailableUpdatesStaging {
     Write-Host ' DIAGNOSTIC STATUS & ERROR CODE REPORT' -ForegroundColor Cyan
     Write-Host '============================================================================' -ForegroundColor Cyan
 
-    $availAfter = ConvertTo-UInt32Safe -Value (Get-RegValueSafe -Path $sbPath   -Name 'AvailableUpdates')
-    $availPol   = ConvertTo-UInt32Safe -Value (Get-RegValueSafe -Path $servPath -Name 'AvailableUpdatesPolicy')
-    $bucketConf = Get-RegValueSafe -Path $servPath -Name 'BucketConfidenceLevel'
-    $optOut     = Get-RegValueSafe -Path $sbPath   -Name 'HighConfidenceOptOut'
-    $muOptIn    = Get-RegValueSafe -Path $sbPath   -Name 'MicrosoftUpdateManagedOptIn'
-    $uefiStatus = Get-RegValueSafe -Path $servPath -Name 'UEFICA2023Status'
-    $capAfter   = Get-RegValueSafe -Path $servPath -Name 'WindowsUEFICA2023Capable'
-    $errCodeRaw = Get-RegValueSafe -Path $servPath -Name 'UEFICA2023Error'
-    $errEvId    = Get-RegValueSafe -Path $servPath -Name 'UEFICA2023ErrorEvent'
+    $availAfter = ConvertTo-UInt32Safe -Value (Get-ToolkitRegValue -Path $sbPath   -Name 'AvailableUpdates')
+    $availPol   = ConvertTo-UInt32Safe -Value (Get-ToolkitRegValue -Path $servPath -Name 'AvailableUpdatesPolicy')
+    $bucketConf = Get-ToolkitRegValue -Path $servPath -Name 'BucketConfidenceLevel'
+    $optOut     = Get-ToolkitRegValue -Path $sbPath   -Name 'HighConfidenceOptOut'
+    $muOptIn    = Get-ToolkitRegValue -Path $sbPath   -Name 'MicrosoftUpdateManagedOptIn'
+    $uefiStatus = Get-ToolkitRegValue -Path $servPath -Name 'UEFICA2023Status'
+    $capAfter   = Get-ToolkitRegValue -Path $servPath -Name 'WindowsUEFICA2023Capable'
+    $errCodeRaw = Get-ToolkitRegValue -Path $servPath -Name 'UEFICA2023Error'
+    $errEvId    = Get-ToolkitRegValue -Path $servPath -Name 'UEFICA2023ErrorEvent'
 
     $evtInfo = $null
     $evtErr  = $null
@@ -3125,7 +3425,7 @@ function Invoke-SecureBootEnrollment {
 # >>> COMPONENT components/SecureBoot-Entry.ps1
 # ============================================================================
 # Component : SecureBoot-Entry
-# Version   : 4.0.0
+# Version   : 4.1.0
 # Requires  : Windows PowerShell 5.1, Set-StrictMode 2.0 safe
 # Depends on: every other component embedded in the launcher
 # Purpose   : One entry point for all four Secure Boot launchers. It sets the

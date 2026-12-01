@@ -2,11 +2,12 @@
 
 ![OS](https://img.shields.io/badge/OS-Windows%2010%20%7C%20Windows%2011-0078D4?logo=windows)
 ![PowerShell](https://img.shields.io/badge/Windows%20PowerShell-5.1-5391FE?logo=powershell)
-![Release](https://img.shields.io/badge/Release-v4.0.0-blue)
+![Release](https://img.shields.io/badge/Release-v4.1.0-blue)
 ![License](https://img.shields.io/badge/License-MIT-green)
 
-Check whether a Windows PC is ready for the Microsoft Secure Boot 2023 certificates,
-and install them safely when it is not. The Microsoft 2011 Secure Boot certificates
+Check whether a Windows PC is ready for the Microsoft Secure Boot 2023 certificates
+(Windows UEFI CA 2023, Microsoft UEFI CA 2023 and KEK 2K CA 2023), and install them
+safely when it is not. Written in PowerShell for Windows 10 and Windows 11. The Microsoft 2011 Secure Boot certificates
 reached their expiry dates in June and October 2026. These scripts read the UEFI `db`
 and `KEK` certificates, the Windows servicing registry values and events, TPM and
 BitLocker, and then tell you plainly what to do next.
@@ -54,7 +55,8 @@ certificate.
 3. If it says **ACTION NEEDED** (exit `10`) or **PARTIAL**, before installing:
    * Back up the BitLocker recovery key (Microsoft account, Entra ID, Active Directory or a printed copy).
    * Make sure no firmware (BIOS/UEFI) update is waiting for the next restart.
-   * Plug the PC into mains power.
+   * Plug the PC into mains power. On battery the update script asks you to type
+     **`CONTINUE`** before it goes on.
 4. Run the matching **update** script. It runs read-only checks first, shows exactly
    what it will change, and only continues when you type **`APPLY`**.
 5. Restart (a full restart, not shut down). Some PCs need two restarts.
@@ -156,7 +158,8 @@ The script never converts the disk itself.
 * **Memory check:** a warning is shown if less than 256 MB of RAM is free (512 MB
   recommended). The script still runs.
 * **Unattended approval:** set `TOOLKIT_CONFIRM=APPLY` before starting the update script
-  to pre-approve the typed confirmation in an automated run.
+  to pre-approve the typed confirmation in an automated run. This never also accepts the
+  battery warning, which needs its own word (`CONTINUE`).
 
 ---
 
@@ -167,7 +170,9 @@ The script never converts the disk itself.
   lines. Edit the files in `components\`, then run `node tools/sync-components.mjs`.
 * `components\shared\` holds verbatim copies of the shared toolkit components from
   [Powershell-sub-components](https://github.com/LukeNolet/Powershell-sub-components-).
-  Do not edit them here.
+  Do not edit them here. Windows version (`Toolkit-OsInfo`), BitLocker state
+  (`Toolkit-BitLockerStatus`), power source (`Toolkit-PowerSource`) and pending restart
+  (`Toolkit-PendingReboot`) come from there, so every toolkit gives the same answer.
 * The launcher block in every `.cmd` is the shared LAUNCHER v1 block
   (`tools/launcher-block.cmd`, applied with `node tools/sync-launcher.mjs`).
 * Every pull request runs `tools/verify-toolkit.mjs` (ASCII, CRLF, launcher block,
@@ -189,6 +194,7 @@ The script never converts the disk itself.
 - [DisableKeyProtectors method of the Win32_EncryptableVolume class](https://learn.microsoft.com/en-us/windows/win32/secprov/disablekeyprotectors-win32-encryptablevolume) - Microsoft Learn: suspension for a number of restarts.
 - [manage-bde protectors](https://learn.microsoft.com/en-us/windows-server/administration/windows-commands/manage-bde-protectors) - Microsoft Learn: `-disable -rc` and `-enable`.
 - [Win32_Battery class](https://learn.microsoft.com/en-us/windows/win32/cimwin32prov/win32-battery) - Microsoft Learn: power source check.
+- [Registry Redirector](https://learn.microsoft.com/en-us/windows/win32/winprog64/registry-redirector) - Microsoft Learn: a 32-bit process sees `HKLM\Software` through `Wow6432Node`, so registry reads use the 64-bit view.
 - [Get-Tpm](https://learn.microsoft.com/en-us/powershell/module/trustedplatformmodule/get-tpm) - Microsoft Learn: TPM readiness.
 - [Win32_Tpm class](https://learn.microsoft.com/en-us/windows/win32/secprov/win32-tpm) - Microsoft Learn: TPM version.
 - [What's new in Windows 11, version 25H2](https://learn.microsoft.com/en-us/windows/whats-new/whats-new-windows-11-version-25h2) - Microsoft Learn: build 26200 boundary between the main and compatibility scripts.

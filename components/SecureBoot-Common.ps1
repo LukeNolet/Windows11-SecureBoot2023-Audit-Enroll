@@ -1,6 +1,6 @@
 # ============================================================================
 # Component : SecureBoot-Common
-# Version   : 4.0.0
+# Version   : 4.1.0
 # Requires  : Windows PowerShell 5.1, Set-StrictMode 2.0 safe
 # Depends on: components/shared/Toolkit-SafeHelpers.ps1, Toolkit-SessionGuards.ps1,
 #             Toolkit-Activity.ps1
@@ -106,20 +106,6 @@ function Write-SbLegacyBiosRedirect {
     $script:ExitCode = 3
 }
 
-function Get-RegValueSafe {
-    param(
-        [string]$Path,
-        [string]$Name
-    )
-    try {
-        $item = Get-ItemProperty -LiteralPath $Path -Name $Name -ErrorAction Stop
-        if ($null -ne $item -and ($item.PSObject.Properties.Name -contains $Name)) {
-            return $item.$Name
-        }
-    } catch { }
-    return $null
-}
-
 function ConvertTo-UInt32Safe {
     param($Value)
     if ($null -eq $Value) { return $null }
@@ -166,40 +152,24 @@ function Get-SecureBootErrorDescription {
 }
 
 function Get-SbOsInfo {
-    $cv = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion'
-    $productName = [string](Get-RegValueSafe -Path $cv -Name 'ProductName')
-    $displayVer  = [string](Get-RegValueSafe -Path $cv -Name 'DisplayVersion')
-    $releaseId   = [string](Get-RegValueSafe -Path $cv -Name 'ReleaseId')
-    $buildStr    = [string](Get-RegValueSafe -Path $cv -Name 'CurrentBuildNumber')
-    $ubr         = Get-RegValueSafe -Path $cv -Name 'UBR'
-
-    $buildNum = 0
-    [void][int]::TryParse($buildStr, [ref]$buildNum)
-    if ($buildNum -le 0) {
-        try { $buildNum = [int][System.Environment]::OSVersion.Version.Build } catch { $buildNum = 0 }
+    # Adapter over the shared Get-ToolkitOsInfo (components/shared/Toolkit-OsInfo.ps1),
+    # which reads the 64-bit CurrentVersion key and corrects the "Windows 10" ProductName
+    # on Windows 11. Keeps the field names the Secure Boot scripts already use.
+    $o = Get-ToolkitOsInfo
+    $buildNum = [int]$o.Build
+    $verLabel = [string]$o.DisplayVersion
+    if ([string]::IsNullOrEmpty($verLabel)) {
+        $verLabel = $(if ($buildNum -eq 10240) { '1507' } else { 'Build ' + $buildNum })
     }
-    $verLabel = if (-not [string]::IsNullOrEmpty($displayVer)) {
-        $displayVer
-    } elseif (-not [string]::IsNullOrEmpty($releaseId)) {
-        $releaseId
-    } elseif ($buildNum -eq 10240) {
-        '1507'
-    } else {
-        "Build $buildNum"
-    }
-    $osFamily = if ($buildNum -ge 22000) { 'Windows 11' } elseif ($buildNum -ge 10240) { 'Windows 10' } else { 'Windows (Legacy)' }
-    if ($buildNum -ge 22000 -and $productName -match '^Windows 10\b') {
-        $productName = $productName -replace '^Windows 10\b', 'Windows 11'
-    }
-    if ([string]::IsNullOrEmpty($productName)) { $productName = $osFamily }
-
+    $arch = 'Unknown'
+    if ($env:PROCESSOR_ARCHITEW6432) { $arch = $env:PROCESSOR_ARCHITEW6432 } elseif ($env:PROCESSOR_ARCHITECTURE) { $arch = $env:PROCESSOR_ARCHITECTURE }
     return New-Object PSObject -Property @{
-        ProductName = $productName
+        ProductName = [string]$o.ProductName
         Version     = $verLabel
         BuildNumber = $buildNum
-        FullBuild   = if ($null -ne $ubr) { "$buildNum.$ubr" } else { "$buildNum" }
-        Arch        = if ($env:PROCESSOR_ARCHITECTURE) { $env:PROCESSOR_ARCHITECTURE } else { 'Unknown' }
-        IsWin11     = ($buildNum -ge 22000)
+        FullBuild   = [string]$o.FullBuild
+        Arch        = $arch
+        IsWin11     = ($buildNum -ge 22000 -and [string]$o.Family -ne 'Windows Server')
     }
 }
 
@@ -207,7 +177,7 @@ function Get-SecureBootStateSafe {
     # Firmware type first: HKLM\SYSTEM\CurrentControlSet\Control\PEFirmwareType is 1 for
     # Legacy BIOS and 2 for UEFI. On Legacy BIOS the SecureBoot\State key can still exist
     # with UEFISecureBootEnabled = 0, so it must not be read as "UEFI, Secure Boot off".
-    $peFw = Get-RegValueSafe -Path 'HKLM:\SYSTEM\CurrentControlSet\Control' -Name 'PEFirmwareType'
+    $peFw = Get-ToolkitRegValue -Path 'HKLM:\SYSTEM\CurrentControlSet\Control' -Name 'PEFirmwareType'
     if ($null -ne $peFw -and [int]$peFw -eq 1) {
         return New-Object PSObject -Property @{ Supported = $false; Enabled = $false; Source = 'PEFirmwareType=1 (Legacy BIOS)' }
     }
@@ -219,7 +189,7 @@ function Get-SecureBootStateSafe {
     } catch { }
 
     # Layer 2: SecureBoot\State registry value, then PEFirmwareType = 2 (UEFI)
-    $sbRegVal = Get-RegValueSafe -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\SecureBoot\State' -Name 'UEFISecureBootEnabled'
+    $sbRegVal = Get-ToolkitRegValue -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\SecureBoot\State' -Name 'UEFISecureBootEnabled'
     if ($null -ne $sbRegVal) {
         return New-Object PSObject -Property @{ Supported = $true; Enabled = ([int]$sbRegVal -eq 1); Source = 'Registry UEFISecureBootEnabled' }
     }
@@ -256,133 +226,31 @@ function Get-SecureBootTaskSafe {
     return New-Object PSObject -Property @{ Exists = $false; Disabled = $false; State = 'NotFound'; Source = 'None' }
 }
 
-function New-BitLockerResult {
-    param(
-        [bool]$Active,
-        [string]$State,
-        [string]$Detail,
-        $HasRecoveryPassword,
-        [string]$Source
-    )
-    return New-Object PSObject -Property @{
-        Active              = $Active
-        State               = $State
-        Detail              = $Detail
-        HasRecoveryPassword = $HasRecoveryPassword
-        Source              = $Source
-    }
-}
-
-function Get-BitLockerStatusFromModule {
-    param([string]$Drive)
-    try {
-        Import-Module BitLocker -DisableNameChecking -Verbose:$false -WarningAction SilentlyContinue -ErrorAction Stop
-        $vol = Get-BitLockerVolume -MountPoint $Drive -ErrorAction Stop
-        if ($null -eq $vol) { return $null }
-
-        $protStr = [string]$vol.ProtectionStatus
-        $active  = ($protStr -eq 'On' -or $protStr -eq '1')
-        $state   = if ($active) { 'On' } else { 'OffOrSuspended' }
-        $detail  = ([string]$vol.VolumeStatus) + ' / Protection: ' + $protStr
-        $hasRec  = $null
-        if ($vol.PSObject.Properties.Name -contains 'KeyProtector') {
-            $kps = @($vol.KeyProtector)
-            $hasRec = (@($kps | Where-Object { $null -ne $_ -and ($_.PSObject.Properties.Name -contains 'KeyProtectorType') -and ([string]$_.KeyProtectorType) -eq 'RecoveryPassword' }).Count -gt 0)
-        }
-        return (New-BitLockerResult -Active $active -State $state -Detail $detail -HasRecoveryPassword $hasRec -Source 'BitLockerModule')
-    } catch {
-        return $null
-    }
-}
-
-function Get-BitLockerStatusFromCim {
-    param([string]$Drive)
-    try {
-        $filter = "DriveLetter='" + $Drive.Replace("'", "''") + "'"
-        $encVol = @(Get-CimInstance -Namespace 'root\CIMV2\Security\MicrosoftVolumeEncryption' -ClassName 'Win32_EncryptableVolume' -Filter $filter -ErrorAction Stop) | Select-Object -First 1
-        if ($null -eq $encVol) { return $null }
-
-        $psCode = 2
-        try {
-            $psRes = Invoke-CimMethod -InputObject $encVol -MethodName 'GetProtectionStatus' -ErrorAction Stop
-            if ($null -ne $psRes -and ($psRes.PSObject.Properties.Name -contains 'ReturnValue') -and $psRes.ReturnValue -eq 0 -and ($psRes.PSObject.Properties.Name -contains 'ProtectionStatus')) {
-                $psCode = [int]$psRes.ProtectionStatus
-            }
-        } catch {
-            if ($encVol.PSObject.Properties.Name -contains 'ProtectionStatus') {
-                $psCode = [int]$encVol.ProtectionStatus
-            }
-        }
-
-        $csCode = -1
-        try {
-            $csRes = Invoke-CimMethod -InputObject $encVol -MethodName 'GetConversionStatus' -ErrorAction Stop
-            if ($null -ne $csRes -and ($csRes.PSObject.Properties.Name -contains 'ReturnValue') -and $csRes.ReturnValue -eq 0 -and ($csRes.PSObject.Properties.Name -contains 'ConversionStatus')) {
-                $csCode = [int]$csRes.ConversionStatus
-            }
-        } catch { }
-
-        $csText = switch ($csCode) {
-            0 { 'FullyDecrypted' }
-            1 { 'FullyEncrypted' }
-            2 { 'EncryptionInProgress' }
-            3 { 'DecryptionInProgress' }
-            4 { 'EncryptionPaused' }
-            5 { 'DecryptionPaused' }
-            default { 'VolumeStateUnknown' }
-        }
-
-        $hasRec = $null
-        try {
-            $kpRes = Invoke-CimMethod -InputObject $encVol -MethodName 'GetKeyProtectors' -Arguments @{ KeyProtectorType = [uint32]3 } -ErrorAction Stop
-            if ($null -ne $kpRes -and ($kpRes.PSObject.Properties.Name -contains 'ReturnValue') -and $kpRes.ReturnValue -eq 0 -and ($kpRes.PSObject.Properties.Name -contains 'VolumeKeyProtectorID')) {
-                $ids = @($kpRes.VolumeKeyProtectorID | Where-Object { -not [string]::IsNullOrEmpty($_) })
-                $hasRec = ($ids.Count -gt 0)
-            }
-        } catch { }
-
-        if ($psCode -eq 1) {
-            return (New-BitLockerResult -Active $true -State 'On' -Detail "$csText / Protection: On (Win32_EncryptableVolume)" -HasRecoveryPassword $hasRec -Source 'Win32_EncryptableVolume')
-        }
-        if ($psCode -eq 0) {
-            return (New-BitLockerResult -Active $false -State 'OffOrSuspended' -Detail "$csText / Protection: Off or Suspended (Win32_EncryptableVolume)" -HasRecoveryPassword $hasRec -Source 'Win32_EncryptableVolume')
-        }
-        return (New-BitLockerResult -Active $false -State 'Unknown' -Detail "$csText / Protection: Unknown (Win32_EncryptableVolume)" -HasRecoveryPassword $hasRec -Source 'Win32_EncryptableVolume')
-    } catch {
-        return $null
-    }
-}
-
-function Get-BitLockerStatusFromManageBde {
-    param([string]$Drive)
-    try {
-        $bdeExe = Join-Path ([Environment]::SystemDirectory) 'manage-bde.exe'
-        if (-not (Test-Path -LiteralPath $bdeExe)) { return $null }
-        $bde = (@((Invoke-ToolkitNativeCommand -FilePath $bdeExe -Arguments @('-status', $Drive)).Output) -join "`n")
-        if ($bde -match 'Protection On') {
-            return (New-BitLockerResult -Active $true -State 'On' -Detail 'Protection On (manage-bde)' -HasRecoveryPassword $null -Source 'manage-bde')
-        }
-        if ($bde -match 'Protection Off') {
-            return (New-BitLockerResult -Active $false -State 'OffOrSuspended' -Detail 'Protection Off/Suspended (manage-bde)' -HasRecoveryPassword $null -Source 'manage-bde')
-        }
-        return (New-BitLockerResult -Active $false -State 'Unknown' -Detail 'Unrecognized manage-bde output (localized or restricted)' -HasRecoveryPassword $null -Source 'manage-bde')
-    } catch {
-        return $null
-    }
-}
-
 function Get-SbBitLockerStatus {
+    # Adapter over the shared, read-only Get-ToolkitBitLockerState
+    # (components/shared/Toolkit-BitLockerStatus.ps1: Win32_EncryptableVolume first, then
+    # Get-BitLockerVolume; it never parses translated manage-bde text). Returns the shape
+    # the Secure Boot gates use:
+    #   Active ($true = protection on), State (On | OffOrSuspended | Unknown), Detail,
+    #   HasRecoveryPassword ($true/$false, $null when unknown), RequiresBootInput, Source
     param([string]$Drive)
-    $res = Get-BitLockerStatusFromModule -Drive $Drive
-    if ($null -ne $res) { return $res }
-
-    $res = Get-BitLockerStatusFromCim -Drive $Drive
-    if ($null -ne $res) { return $res }
-
-    $res = Get-BitLockerStatusFromManageBde -Drive $Drive
-    if ($null -ne $res) { return $res }
-
-    return (New-BitLockerResult -Active $false -State 'Unknown' -Detail 'Unable to query encryption state' -HasRecoveryPassword $null -Source 'None')
+    $b = Get-ToolkitBitLockerState -MountPoint $Drive
+    $state = 'Unknown'
+    if ($b.ProtectionOn -eq $true) { $state = 'On' }
+    elseif ($b.Protection -eq 'Off' -or $b.Protection -eq 'Suspended') { $state = 'OffOrSuspended' }
+    $detail = 'Unable to query encryption state'
+    if ($b.Found) { $detail = [string]$b.ConversionStatus + ' / Protection: ' + [string]$b.Protection + ' (' + [string]$b.Source + ')' }
+    elseif (-not [string]::IsNullOrEmpty([string]$b.Error)) { $detail = $detail + ': ' + [string]$b.Error }
+    $hasRec = $null
+    if ($b.Found) { $hasRec = [bool]$b.HasRecoveryPassword }
+    return New-Object PSObject -Property @{
+        Active              = ($state -eq 'On')
+        State               = $state
+        Detail              = $detail
+        HasRecoveryPassword = $hasRec
+        RequiresBootInput   = [bool]$b.RequiresBootInput
+        Source              = [string]$b.Source
+    }
 }
 
 function Get-UefiCertInventory {
@@ -471,8 +339,8 @@ function Get-SbFirmwareInfo {
         }
     } catch { }
     if ([string]::IsNullOrEmpty($ver)) {
-        $ver  = [string](Get-RegValueSafe -Path 'HKLM:\HARDWARE\DESCRIPTION\System\BIOS' -Name 'BIOSVersion')
-        $date = [string](Get-RegValueSafe -Path 'HKLM:\HARDWARE\DESCRIPTION\System\BIOS' -Name 'BIOSReleaseDate')
+        $ver  = [string](Get-ToolkitRegValue -Path 'HKLM:\HARDWARE\DESCRIPTION\System\BIOS' -Name 'BIOSVersion')
+        $date = [string](Get-ToolkitRegValue -Path 'HKLM:\HARDWARE\DESCRIPTION\System\BIOS' -Name 'BIOSReleaseDate')
     }
     return New-Object PSObject -Property @{ Version = $ver; Date = $date }
 }
