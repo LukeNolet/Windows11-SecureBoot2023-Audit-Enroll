@@ -1,0 +1,2467 @@
+@echo off
+setlocal EnableExtensions DisableDelayedExpansion
+:: Version : 4.0.0
+:: Target  : Windows 10 1703 and newer, Windows 11, booted in Legacy BIOS (CSM) mode
+:: Role    : Legacy BIOS to UEFI readiness check (read-only, changes nothing)
+:: Runtime : Windows PowerShell 5.1 (TOOL_PS5_ONLY=1)
+:: Help    : Check-LegacyBios-UefiReadiness.cmd /?
+:: Source  : the PowerShell below is generated from components\ by
+::           node tools/sync-components.mjs. Edit components\, not this file.
+:: ---- TOOL CONFIG (read by the shared launcher block below) ---------------
+set "TOOL_NAME=Legacy BIOS to UEFI Readiness Check"
+set "TOOL_VERSION=4.0.0"
+set "TOOL_TITLE=Legacy BIOS to UEFI Readiness Check (v4.0.0)"
+set "TOOL_ADMIN_REASON=Administrator rights are needed to read the disk layout, run mbr2gpt /validate"
+set "TOOL_ADMIN_REASON2=and read BitLocker. Nothing is changed."
+set "TOOL_UAC_DEFAULT=Y"
+set "TOOL_SWITCHES="
+set "TOOL_ALLOW_POSITIONAL=0"
+set "TOOL_PS5_ONLY=1"
+set "TOOL_DEFAULT_EXIT=0"
+:: >>> LAUNCHER v1 - shared toolkit launcher. Do not edit by hand.
+:: Source: github.com/LukeNolet/Powershell-sub-components- launcher/launcher-block.cmd
+:: Sync  : node tools/sync-launcher.mjs <file.cmd>   Check: node tools/verify-toolkit.mjs
+:: ----------------------------------------------------------------------------
+:: Inputs (set above this block): TOOL_NAME TOOL_VERSION TOOL_TITLE
+::   TOOL_ADMIN_REASON TOOL_ADMIN_REASON2 TOOL_UAC_DEFAULT(Y/N) TOOL_SWITCHES
+::   TOOL_ALLOW_POSITIONAL(0/1) TOOL_PS5_ONLY(0/1) TOOL_DEFAULT_EXIT(0/1)
+:: Exit codes: 0 OK or warnings only | 1 script error, not admin, cancelled
+::             2 blocked or critical finding | 3+ tool-specific (see README)
+:: ----------------------------------------------------------------------------
+set "SCRIPT_PATH=%~f0"
+set "SCRIPT_DIR=%~dp0"
+set "SYS_DIR=%SystemRoot%\System32"
+if defined PROCESSOR_ARCHITEW6432 if exist "%SystemRoot%\Sysnative\cmd.exe" set "SYS_DIR=%SystemRoot%\Sysnative"
+set "PS5_EXE=%SYS_DIR%\WindowsPowerShell\v1.0\powershell.exe"
+set "PF64=%ProgramFiles%"
+if defined ProgramW6432 set "PF64=%ProgramW6432%"
+if not defined TOOL_UAC_DEFAULT set "TOOL_UAC_DEFAULT=Y"
+if not defined TOOL_DEFAULT_EXIT set "TOOL_DEFAULT_EXIT=0"
+set "TOOLKIT_LAUNCHER_VERSION=1"
+set "TOOLKIT_FORCE_PS5=0"
+set "TOOLKIT_NONINTERACTIVE=0"
+set "TOOLKIT_SKIP_WT_PROMPT=0"
+set "TOOLKIT_NO_LOG=0"
+set "TOOLKIT_ALLOW_SCROLL=0"
+set "TOOLKIT_TOOL_ARGS="
+set "TOOLKIT_POSITIONAL1="
+set "TOOLKIT_POSITIONAL_REST="
+for %%S in (%TOOL_SWITCHES%) do set "TOOLKIT_SW_%%S="
+set "TOOLKIT_PAUSED_FLAG=%TEMP%\tk_paused_%RANDOM%%RANDOM%_%RANDOM%.tmp"
+set "TOOLKIT_REPLAY_FILE=%TEMP%\tk_replay_%RANDOM%%RANDOM%_%RANDOM%.txt"
+if exist "%TOOLKIT_PAUSED_FLAG%" del /f /q "%TOOLKIT_PAUSED_FLAG%" >nul 2>&1
+if exist "%TOOLKIT_REPLAY_FILE%" del /f /q "%TOOLKIT_REPLAY_FILE%" >nul 2>&1
+
+:TK_PARSE
+if "%~1"=="" goto TK_PARSE_DONE
+set "TK_ARG=%~1"
+if /I "%~1"=="/?" goto TK_HELP
+if /I "%~1"=="-?" goto TK_HELP
+if /I "%~1"=="/Help" goto TK_HELP
+if /I "%~1"=="-Help" goto TK_HELP
+if /I "%~1"=="/ForcePS5" (set "TOOLKIT_FORCE_PS5=1" & shift & goto TK_PARSE)
+if /I "%~1"=="-ForcePS5" (set "TOOLKIT_FORCE_PS5=1" & shift & goto TK_PARSE)
+if /I "%~1"=="/NonInteractive" (set "TOOLKIT_NONINTERACTIVE=1" & shift & goto TK_PARSE)
+if /I "%~1"=="-NonInteractive" (set "TOOLKIT_NONINTERACTIVE=1" & shift & goto TK_PARSE)
+if /I "%~1"=="/NoWT" (set "TOOLKIT_SKIP_WT_PROMPT=1" & shift & goto TK_PARSE)
+if /I "%~1"=="-NoWT" (set "TOOLKIT_SKIP_WT_PROMPT=1" & shift & goto TK_PARSE)
+if /I "%~1"=="/NoLog" (set "TOOLKIT_NO_LOG=1" & shift & goto TK_PARSE)
+if /I "%~1"=="-NoLog" (set "TOOLKIT_NO_LOG=1" & shift & goto TK_PARSE)
+if /I "%~1"=="/AllowScroll" (set "TOOLKIT_ALLOW_SCROLL=1" & shift & goto TK_PARSE)
+if /I "%~1"=="-AllowScroll" (set "TOOLKIT_ALLOW_SCROLL=1" & shift & goto TK_PARSE)
+if /I "%~1"=="/NoScroll" (shift & goto TK_PARSE)
+if /I "%~1"=="-NoScroll" (shift & goto TK_PARSE)
+set "TK_HIT="
+for %%S in (%TOOL_SWITCHES%) do if /I "%~1"=="/%%S" set "TK_HIT=%%S"
+for %%S in (%TOOL_SWITCHES%) do if /I "%~1"=="-%%S" set "TK_HIT=%%S"
+if defined TK_HIT set "TOOLKIT_SW_%TK_HIT%=1"
+if defined TK_HIT set "TOOLKIT_TOOL_ARGS=%TOOLKIT_TOOL_ARGS% /%TK_HIT%"
+if defined TK_HIT (shift & goto TK_PARSE)
+if "%TK_ARG:~0,1%"=="/" goto TK_UNKNOWN
+if "%TK_ARG:~0,1%"=="-" goto TK_UNKNOWN
+if not "%TOOL_ALLOW_POSITIONAL%"=="1" goto TK_UNKNOWN
+set "TOOLKIT_POSITIONAL1=%~f1"
+shift
+:TK_POS_LOOP
+if "%~1"=="" goto TK_PARSE_DONE
+set "TOOLKIT_POSITIONAL_REST=%TOOLKIT_POSITIONAL_REST% %1"
+shift
+goto TK_POS_LOOP
+:TK_UNKNOWN
+echo [WARN] Unknown argument ignored: %1   ^(run with /? for the list^)
+shift
+goto TK_PARSE
+
+:TK_HELP
+echo %TOOL_NAME% v%TOOL_VERSION%
+echo.
+echo Usage: "%~nx0" [standard switches] [tool switches]
+echo.
+echo Standard switches (all toolkit scripts):
+echo   /ForcePS5        Use Windows PowerShell 5.1 even if PowerShell 7 is installed
+echo   /NonInteractive  No prompts or pauses; abort instead of asking for UAC
+echo   /NoWT            Stay in this console; do not reopen in Windows Terminal
+echo   /NoLog           Do not write a log file
+echo   /AllowScroll     Keep normal scrollback during the run (no-scroll screen off)
+echo(  /?               Show this help
+echo.
+if defined TOOL_SWITCHES echo Tool switches: %TOOL_SWITCHES%  (prefix each with /)
+if defined TOOL_SWITCHES echo.
+echo Exit codes: 0 OK or warnings only, 1 error / not admin / cancelled,
+echo             2 blocked or critical finding, 3+ tool-specific (see README).
+exit /b 0
+
+:TK_PARSE_DONE
+set "TK_ARG="
+set "TK_HIT="
+set "PS_EXE=%PS5_EXE%"
+set "TOOLKIT_PS_ENGINE=WindowsPowerShell5.1"
+if "%TOOL_PS5_ONLY%"=="1" set "TOOLKIT_FORCE_PS5=1"
+if not "%TOOLKIT_FORCE_PS5%"=="1" if exist "%PF64%\PowerShell\7\pwsh.exe" set "TOOLKIT_PS_ENGINE=PowerShell7"
+if "%TOOLKIT_PS_ENGINE%"=="PowerShell7" set "PS_EXE=%PF64%\PowerShell\7\pwsh.exe"
+set "TK_FWD="
+if "%TOOLKIT_FORCE_PS5%"=="1" set "TK_FWD=%TK_FWD% /ForcePS5"
+if "%TOOLKIT_NO_LOG%"=="1" set "TK_FWD=%TK_FWD% /NoLog"
+if "%TOOLKIT_ALLOW_SCROLL%"=="1" set "TK_FWD=%TK_FWD% /AllowScroll"
+set "TK_FWD=%TK_FWD%%TOOLKIT_TOOL_ARGS%"
+
+:: Lock PATH and working directory to System32 (no CWD / PATH binary hijacking)
+set "PATH=%SYS_DIR%;%SystemRoot%\System32;%SystemRoot%;%SystemRoot%\System32\Wbem;%SystemRoot%\System32\WindowsPowerShell\v1.0"
+cd /d "%SystemRoot%\System32" >nul 2>&1
+
+if not exist "%PS5_EXE%" (
+    echo [ERROR] Windows PowerShell was not found at: %PS5_EXE%
+    if not "%TOOLKIT_NONINTERACTIVE%"=="1" pause
+    exit /b 1
+)
+
+:: 1. ADMINISTRATOR CHECK (fltmc, then High / System integrity SID)
+set "IS_ADMIN=0"
+"%SYS_DIR%\fltmc.exe" >nul 2>&1
+if "%ERRORLEVEL%"=="0" set "IS_ADMIN=1"
+if "%IS_ADMIN%"=="1" goto TK_ADMIN_OK
+"%SYS_DIR%\whoami.exe" /groups 2>nul | "%SYS_DIR%\findstr.exe" /C:"S-1-16-12288" /C:"S-1-16-16384" >nul 2>&1
+if "%ERRORLEVEL%"=="0" set "IS_ADMIN=1"
+if "%IS_ADMIN%"=="1" goto TK_ADMIN_OK
+
+echo [WARNING] This script was NOT launched as Administrator.
+if defined TOOL_ADMIN_REASON echo           %TOOL_ADMIN_REASON%
+if defined TOOL_ADMIN_REASON2 echo           %TOOL_ADMIN_REASON2%
+echo.
+if "%TOOLKIT_NONINTERACTIVE%"=="1" (
+    echo [ABORTED] Non-interactive session lacks Administrator privileges.
+    exit /b 1
+)
+if /I "%TOOL_UAC_DEFAULT%"=="N" (
+    "%SYS_DIR%\choice.exe" /C YN /T 60 /D N /N /M "Elevate to Administrator via User Account Control (UAC) now? [Y/N] (Defaults to No in 60s): "
+) else (
+    "%SYS_DIR%\choice.exe" /C YN /T 60 /D Y /N /M "Elevate to Administrator via User Account Control (UAC) now? [Y/N] (Defaults to Yes in 60s): "
+)
+if not "%ERRORLEVEL%"=="1" (
+    echo.
+    echo [ABORTED] Elevation declined or timed out. Right-click the script and
+    echo           select "Run as administrator" ^(or launch from an elevated prompt^).
+    pause
+    exit /b 1
+)
+:: Inline elevation of signed System32\cmd.exe: no temp files, args passed via env
+"%PS5_EXE%" -NoProfile -ExecutionPolicy Bypass -Command ^
+  "Set-StrictMode -Version 2.0; $sp = $env:SCRIPT_PATH; if ([string]::IsNullOrWhiteSpace($sp) -or -not (Test-Path -LiteralPath $sp) -or $sp.IndexOf([char]34) -ge 0) { exit 1 }; $q = [char]34; $inner = $q + $sp + $q + $env:TK_FWD;" ^
+  "if ($env:TOOLKIT_SKIP_WT_PROMPT -eq '1') { $inner += ' /NoWT' }; if (-not [string]::IsNullOrEmpty($env:TOOLKIT_POSITIONAL1)) { $inner += ' ' + $q + $env:TOOLKIT_POSITIONAL1 + $q + $env:TOOLKIT_POSITIONAL_REST };" ^
+  "$cmdExe = Join-Path ([Environment]::SystemDirectory) 'cmd.exe';" ^
+  "try { Start-Process -FilePath $cmdExe -ArgumentList ('/d /c ' + $q + $inner + $q) -WorkingDirectory ([Environment]::SystemDirectory) -Verb RunAs -ErrorAction Stop } catch { exit 1 }"
+if not "%ERRORLEVEL%"=="0" (
+    echo [ERROR] UAC elevation was cancelled, unavailable, or failed.
+    pause
+    exit /b 1
+)
+exit /b 0
+
+:TK_ADMIN_OK
+:: 2. WINDOWS TERMINAL HANDOFF (keeps elevation; /NoWT or /NonInteractive skip it)
+if defined WT_SESSION goto TK_WT_DONE
+if "%TOOLKIT_SKIP_WT_PROMPT%"=="1" goto TK_WT_DONE
+if "%TOOLKIT_NONINTERACTIVE%"=="1" goto TK_WT_DONE
+set "TK_WT_EXE="
+if exist "%LOCALAPPDATA%\Microsoft\WindowsApps\wt.exe" set "TK_WT_EXE=%LOCALAPPDATA%\Microsoft\WindowsApps\wt.exe"
+if not defined TK_WT_EXE if exist "%PF64%\Windows Terminal\wt.exe" set "TK_WT_EXE=%PF64%\Windows Terminal\wt.exe"
+if not defined TK_WT_EXE if exist "%LOCALAPPDATA%\Programs\Windows Terminal\wt.exe" set "TK_WT_EXE=%LOCALAPPDATA%\Programs\Windows Terminal\wt.exe"
+if not defined TK_WT_EXE goto TK_WT_DONE
+:: Always System32\cmd.exe inside 64-bit wt.exe, '--' separator, refuse wt/cmd metacharacters
+"%PS5_EXE%" -NoProfile -ExecutionPolicy Bypass -Command ^
+  "Set-StrictMode -Version 2.0; $sp = $env:SCRIPT_PATH; $tt = [string]$env:TOOL_TITLE; $rest = [string]$env:TK_FWD + ' ' + [string]$env:TOOLKIT_POSITIONAL1 + [string]$env:TOOLKIT_POSITIONAL_REST;" ^
+  "if ([string]::IsNullOrWhiteSpace($sp) -or -not (Test-Path -LiteralPath $sp) -or $sp -match '[;\x5E&|<>\x25!\x22]' -or $rest -match '[;\x5E&|<>\x25!]' -or $tt -match '[;\x22]') { exit 2 }; $q = [char]34;" ^
+  "$a = ' /NoWT' + $env:TK_FWD; if (-not [string]::IsNullOrEmpty($env:TOOLKIT_POSITIONAL1)) { $a += ' ' + $q + $env:TOOLKIT_POSITIONAL1 + $q + $env:TOOLKIT_POSITIONAL_REST };" ^
+  "if ([string]::IsNullOrWhiteSpace($tt)) { $tt = 'Toolkit' }; $cmdExe = Join-Path ([Environment]::SystemDirectory) 'cmd.exe';" ^
+  "$argStr = '-w new new-tab --title ' + $q + $tt + $q + ' -- ' + $q + $cmdExe + $q + ' /d /c call ' + $q + $sp + $q + $a;" ^
+  "try { Start-Process -FilePath $env:TK_WT_EXE -ArgumentList $argStr -WorkingDirectory ([Environment]::SystemDirectory) -ErrorAction Stop } catch { exit 3 }" >nul 2>&1
+if "%ERRORLEVEL%"=="0" exit /b 0
+echo [INFO] Unable to launch Windows Terminal; continuing in the current console.
+
+:TK_WT_DONE
+:: 3. TOOL ADAPTER (maps TOOLKIT_* to the payload's own names), then the payload
+call :TOOL_ADAPTER
+if not exist "%PS_EXE%" set "PS_EXE=%PS5_EXE%"
+"%PS_EXE%" -NoProfile -ExecutionPolicy Bypass -Command ^
+  "$global:TOOLKIT_EXIT_CODE = $null; try { if (-not [string]::IsNullOrWhiteSpace($env:TOOL_TITLE)) { $Host.UI.RawUI.WindowTitle = $env:TOOL_TITLE } } catch {}; $p = $env:SCRIPT_PATH;" ^
+  "$lines = [System.IO.File]::ReadAllLines($p, [System.Text.Encoding]::ASCII); $m = '#' + '===PS1_START==='; $idx = [Array]::IndexOf($lines, $m);" ^
+  "if ($idx -lt 0) { [Console]::Error.WriteLine('[ERROR] Embedded payload marker not found.'); exit 1 }; $code = ($lines[($idx + 1)..($lines.Length - 1)] -join [Environment]::NewLine);" ^
+  "try { & ([ScriptBlock]::Create($code)) } catch { Write-Host ('[ERROR] ' + $_.Exception.Message) -ForegroundColor Red; exit 1 }; if ($null -ne $global:TOOLKIT_EXIT_CODE) { exit [int]$global:TOOLKIT_EXIT_CODE };" ^
+  "exit [int]$env:TOOL_DEFAULT_EXIT"
+set "PS_EXIT=%ERRORLEVEL%"
+
+:: 4. SAFETY NET: PowerShell ended while the no-scroll screen was still active
+:: (crash or forced exit). Leave the alternate buffer, then replay the output
+:: into the normal buffer so it can be scrolled and copied.
+if not exist "%TOOLKIT_REPLAY_FILE%" goto TK_REPLAY_DONE
+"%PS5_EXE%" -NoProfile -ExecutionPolicy Bypass -Command "try { [Console]::Write([string][char]27 + '[?1049l') } catch {}"
+echo.
+echo [INFO] The run ended before the screen was restored. Its output is repeated
+echo        below so you can scroll back and copy it.
+echo ----------------------------------------------------------------------------
+type "%TOOLKIT_REPLAY_FILE%"
+echo ----------------------------------------------------------------------------
+del /f /q "%TOOLKIT_REPLAY_FILE%" >nul 2>&1
+:TK_REPLAY_DONE
+
+if not "%PS_EXIT%"=="0" (
+    echo.
+    echo [WARN] Script exited with code %PS_EXIT%.
+)
+if exist "%TOOLKIT_PAUSED_FLAG%" (
+    del /f /q "%TOOLKIT_PAUSED_FLAG%" >nul 2>&1
+) else (
+    if not "%TOOLKIT_NONINTERACTIVE%"=="1" (
+        echo.
+        echo Press any key to close this window...
+        pause >nul
+    )
+)
+exit /b %PS_EXIT%
+:: <<< LAUNCHER v1
+
+:TOOL_ADAPTER
+:: The Secure Boot payload reads the shared TOOLKIT_* variables directly.
+goto :eof
+
+#===PS1_START===
+Set-StrictMode -Version 2.0
+$ErrorActionPreference = 'Stop'
+
+# >>> COMPONENT components/shared/Toolkit-SafeHelpers.ps1
+# ============================================================================
+# Component : Toolkit-SafeHelpers
+# Version   : 1.0.0
+# Requires  : Windows PowerShell 5.1 or PowerShell 7.x, Set-StrictMode 2.0 safe
+# Depends on: nothing
+# Purpose   : Small StrictMode-safe building blocks used by every tool.
+#               Get-ToolkitSafeProperty     - read a property without throwing
+#               Get-ToolkitItemCount        - count $null / scalar / array safely
+#               Invoke-ToolkitNativeCommand - run an .exe, capture stdout+stderr
+#                                             and the exit code without PS 5.1
+#                                             NativeCommandError under
+#                                             ErrorActionPreference = Stop
+#               Test-ToolkitAdministrator   - elevated token check
+#               Test-ToolkitInteractiveSession - safe to prompt the user?
+#               Get-ToolkitRegValue         - read one registry value or a default
+# Source    : Windows11-EventViewer-Diagnostic v2.5.0 (Common-Helpers.ps1),
+#             and Audit Mode v3.1.0 (Get-RegVal), renamed with the Toolkit-
+#             prefix. Behaviour is unchanged.
+# ============================================================================
+Set-StrictMode -Version 2.0
+
+function Get-ToolkitSafeProperty {
+    param(
+        [Parameter(Mandatory = $false)]
+        $InputObject,
+        [Parameter(Mandatory = $true)]
+        [string]$PropertyName,
+        [Parameter(Mandatory = $false)]
+        $DefaultValue = $null
+    )
+    if ($null -eq $InputObject) { return $DefaultValue }
+    $prop = $InputObject.PSObject.Properties[$PropertyName]
+    if ($null -eq $prop) { return $DefaultValue }
+    if ($null -eq $prop.Value) { return $DefaultValue }
+    return $prop.Value
+}
+
+function Get-ToolkitItemCount {
+    param(
+        [Parameter(Mandatory = $false)]
+        $Items
+    )
+    if ($null -eq $Items) { return 0 }
+    if ($Items -is [System.Array]) { return $Items.Count }
+    if ($Items -is [System.Collections.ICollection]) { return $Items.Count }
+    return 1
+}
+
+function Invoke-ToolkitNativeCommand {
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$FilePath,
+        [Parameter(Mandatory = $false)]
+        [string[]]$Arguments = @()
+    )
+    $prevEap = $ErrorActionPreference
+    $lines = New-Object System.Collections.Generic.List[string]
+    $code = -1
+    try {
+        $ErrorActionPreference = 'Continue'
+        $rawOut = @(& $FilePath @Arguments 2>&1)
+        $code = $LASTEXITCODE
+        foreach ($item in $rawOut) {
+            if ($null -ne $item) {
+                $lines.Add([string]$item)
+            }
+        }
+    } catch {
+        $lines.Add($_.Exception.Message)
+        if ($code -eq 0 -or $code -eq -1) { $code = 1 }
+    } finally {
+        $ErrorActionPreference = $prevEap
+    }
+    return [PSCustomObject]@{
+        ExitCode = $code
+        Output   = @($lines.ToArray())
+    }
+}
+
+function Test-ToolkitAdministrator {
+    try {
+        $id = [Security.Principal.WindowsIdentity]::GetCurrent()
+        $principal = New-Object Security.Principal.WindowsPrincipal($id)
+        return $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+    } catch {
+        return $false
+    }
+}
+
+function Test-ToolkitInteractiveSession {
+    if ($env:TOOLKIT_NONINTERACTIVE -eq '1') { return $false }
+    try {
+        if (-not [Environment]::UserInteractive) { return $false }
+        if ([Console]::IsInputRedirected) { return $false }
+        return $true
+    } catch {
+        return $false
+    }
+}
+
+function Get-ToolkitRegValue {
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$Path,
+        [Parameter(Mandatory = $true)]
+        [string]$Name,
+        [Parameter(Mandatory = $false)]
+        $DefaultValue = $null
+    )
+    if (-not (Test-Path -LiteralPath $Path)) { return $DefaultValue }
+    try {
+        $item = Get-ItemProperty -LiteralPath $Path -Name $Name -ErrorAction SilentlyContinue
+        return (Get-ToolkitSafeProperty -InputObject $item -PropertyName $Name -DefaultValue $DefaultValue)
+    } catch {
+        return $DefaultValue
+    }
+}
+# <<< COMPONENT components/shared/Toolkit-SafeHelpers.ps1
+
+# >>> COMPONENT components/shared/Toolkit-ScrollbackReplay.ps1
+# ============================================================================
+# Component : Toolkit-ScrollbackReplay
+# Version   : 1.1.0
+# Requires  : Windows PowerShell 5.1 or PowerShell 7.x, Set-StrictMode 2.0 safe
+# Depends on: nothing (self-contained)
+# Purpose   : Run the tool inside the VT alternate screen buffer ("no-scroll",
+#             so the window never scrolls into empty black space), then at
+#             finish / error / Ctrl+C return to the normal buffer and REPLAY
+#             everything that was printed, so the operator can scroll back and
+#             copy/paste the full session text.
+#
+# How it works
+#   1. Enter-ToolkitAltBuffer switches to the alternate buffer and turns on
+#      capture. While capture is on, the Write-Host proxy below records every
+#      Write-Host call (text, colors, -NoNewline) in memory and, when the
+#      launcher provides $env:TOOLKIT_REPLAY_FILE, appends the plain text to
+#      that file as a crash-safe copy.
+#   2. Exit-ToolkitAltBuffer switches back to the normal buffer and re-prints
+#      the captured output (with its colors) between two banner lines, then
+#      deletes TOOLKIT_REPLAY_FILE. Call it from the outermost finally block.
+#   3. Wait-ToolkitExitKey shows the close prompt in the normal buffer, after
+#      QuickEdit has been restored, so text can be selected and copied.
+#   4. Launcher contract (crash safety): if PowerShell dies before step 2,
+#      TOOLKIT_REPLAY_FILE still exists. The .cmd launcher then emits
+#      ESC[?1049l, types the file and pauses. See launcher/ in this repo.
+#
+# Recommended finally-block order
+#   Stop-Transcript (if used) -> restore console input mode (QuickEdit) ->
+#   Exit-ToolkitAltBuffer -> Wait-ToolkitExitKey -> other cleanup.
+#
+# Notes
+#   - Only Write-Host output is captured. Output written with
+#     [Console]::Write, native tools printing straight to the console, and
+#     prompt text typed by choice.exe / Read-Host are not captured.
+#   - The proxy is transparent: it forwards the exact bound parameters to
+#     Microsoft.PowerShell.Utility\Write-Host, so Start-Transcript still
+#     records the output as before.
+#   - Capture is capped (default 20000 records); the oldest records are
+#     dropped first and the replay banner says how many were dropped.
+# ============================================================================
+Set-StrictMode -Version 2.0
+
+$script:ToolkitCaptureEnabled  = $false
+$script:ToolkitCaptureMax      = 20000
+$script:ToolkitCaptureDropped  = 0
+$script:ToolkitCaptureBuffer   = New-Object System.Collections.Generic.List[object]
+$script:ToolkitAltBufferActive = $false
+$script:ToolkitReplayFileOk    = $false
+if ($null -eq (Get-Variable -Name ToolkitActivityLineVisible -Scope Script -ErrorAction SilentlyContinue)) {
+    $script:ToolkitActivityLineVisible = $false
+}
+
+function Write-Host {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $false, Position = 0, ValueFromPipeline = $true)]
+        [AllowNull()]
+        [object]$Object,
+        [Parameter(Mandatory = $false)]
+        [switch]$NoNewline,
+        [Parameter(Mandatory = $false)]
+        [object]$Separator,
+        [Parameter(Mandatory = $false)]
+        [System.ConsoleColor]$ForegroundColor,
+        [Parameter(Mandatory = $false)]
+        [System.ConsoleColor]$BackgroundColor
+    )
+    process {
+        # A live status line from Toolkit-Activity is erased first so normal
+        # output never lands on top of it.
+        if ($script:ToolkitActivityLineVisible) {
+            try { Clear-ToolkitActivityStatus } catch {}
+        }
+        if ($script:ToolkitCaptureEnabled) {
+            try { Add-ToolkitCaptureRecord -BoundParameters $PSBoundParameters } catch {}
+        }
+        Microsoft.PowerShell.Utility\Write-Host @PSBoundParameters
+    }
+}
+
+function Add-ToolkitCaptureRecord {
+    param(
+        [Parameter(Mandatory = $true)]
+        [System.Collections.IDictionary]$BoundParameters
+    )
+    $text = ''
+    if ($BoundParameters.Contains('Object') -and $null -ne $BoundParameters['Object']) {
+        $obj = $BoundParameters['Object']
+        if (($obj -is [System.Collections.IEnumerable]) -and -not ($obj -is [string])) {
+            $sep = ' '
+            if ($BoundParameters.Contains('Separator') -and $null -ne $BoundParameters['Separator']) {
+                $sep = [string]$BoundParameters['Separator']
+            }
+            $parts = New-Object System.Collections.Generic.List[string]
+            foreach ($item in $obj) { $parts.Add([string]$item) }
+            $text = ($parts.ToArray() -join $sep)
+        } else {
+            $text = [string]$obj
+        }
+    }
+    $noNl = $false
+    if ($BoundParameters.Contains('NoNewline')) { $noNl = [bool]$BoundParameters['NoNewline'] }
+    $fg = ''
+    if ($BoundParameters.Contains('ForegroundColor')) { $fg = [string]$BoundParameters['ForegroundColor'] }
+    $bg = ''
+    if ($BoundParameters.Contains('BackgroundColor')) { $bg = [string]$BoundParameters['BackgroundColor'] }
+
+    if ($script:ToolkitCaptureBuffer.Count -ge $script:ToolkitCaptureMax) {
+        $script:ToolkitCaptureBuffer.RemoveAt(0)
+        $script:ToolkitCaptureDropped++
+    }
+    $script:ToolkitCaptureBuffer.Add([PSCustomObject]@{
+        Text      = $text
+        NoNewline = $noNl
+        Fg        = $fg
+        Bg        = $bg
+    })
+
+    if ($script:ToolkitReplayFileOk) {
+        try {
+            $line = $text
+            if (-not $noNl) { $line = $line + [Environment]::NewLine }
+            [System.IO.File]::AppendAllText($env:TOOLKIT_REPLAY_FILE, $line, (New-Object System.Text.UTF8Encoding($false)))
+        } catch {
+            $script:ToolkitReplayFileOk = $false
+        }
+    }
+}
+
+function Enter-ToolkitAltBuffer {
+    if ($script:ToolkitAltBufferActive) { return $true }
+    try {
+        $esc = [char]27
+        [Console]::Write(($esc + '[?1049h' + $esc + '[2J' + $esc + '[H'))
+    } catch {
+        return $false
+    }
+    $script:ToolkitAltBufferActive = $true
+    $script:ToolkitCaptureBuffer.Clear()
+    $script:ToolkitCaptureDropped = 0
+    $script:ToolkitReplayFileOk = $false
+    if (-not [string]::IsNullOrWhiteSpace($env:TOOLKIT_REPLAY_FILE)) {
+        try {
+            [System.IO.File]::WriteAllText($env:TOOLKIT_REPLAY_FILE, '', (New-Object System.Text.UTF8Encoding($false)))
+            $script:ToolkitReplayFileOk = $true
+        } catch {
+            $script:ToolkitReplayFileOk = $false
+        }
+    }
+    $script:ToolkitCaptureEnabled = $true
+    return $true
+}
+
+function Invoke-ToolkitCaptureReplay {
+    $count = $script:ToolkitCaptureBuffer.Count
+    if ($count -eq 0) { return }
+    $rule = '----------------------------------------------------------------------------'
+    Microsoft.PowerShell.Utility\Write-Host ''
+    Microsoft.PowerShell.Utility\Write-Host $rule -ForegroundColor DarkGray
+    Microsoft.PowerShell.Utility\Write-Host ' SESSION OUTPUT (scrollback restored - scroll up, select and copy as needed)' -ForegroundColor DarkGray
+    if ($script:ToolkitCaptureDropped -gt 0) {
+        Microsoft.PowerShell.Utility\Write-Host (' Note: the first ' + $script:ToolkitCaptureDropped + ' line(s) were dropped from this replay; see the log file for the full text.') -ForegroundColor DarkGray
+    }
+    Microsoft.PowerShell.Utility\Write-Host $rule -ForegroundColor DarkGray
+    foreach ($rec in $script:ToolkitCaptureBuffer) {
+        $p = @{ Object = $rec.Text }
+        if ($rec.NoNewline) { $p['NoNewline'] = $true }
+        if (-not [string]::IsNullOrEmpty($rec.Fg)) { $p['ForegroundColor'] = $rec.Fg }
+        if (-not [string]::IsNullOrEmpty($rec.Bg)) { $p['BackgroundColor'] = $rec.Bg }
+        try {
+            Microsoft.PowerShell.Utility\Write-Host @p
+        } catch {
+            try { [Console]::WriteLine($rec.Text) } catch {}
+        }
+    }
+    Microsoft.PowerShell.Utility\Write-Host ''
+    Microsoft.PowerShell.Utility\Write-Host $rule -ForegroundColor DarkGray
+    Microsoft.PowerShell.Utility\Write-Host ' END OF SESSION OUTPUT' -ForegroundColor DarkGray
+    Microsoft.PowerShell.Utility\Write-Host $rule -ForegroundColor DarkGray
+}
+
+function Exit-ToolkitAltBuffer {
+    param(
+        [Parameter(Mandatory = $false)]
+        [switch]$NoReplay
+    )
+    if (-not $script:ToolkitAltBufferActive) { return }
+    $script:ToolkitCaptureEnabled = $false
+    try { [Console]::Write(([char]27 + '[?1049l')) } catch {}
+    $script:ToolkitAltBufferActive = $false
+    if (-not $NoReplay) {
+        try { Invoke-ToolkitCaptureReplay } catch {}
+    }
+    $script:ToolkitCaptureBuffer.Clear()
+    if (-not [string]::IsNullOrWhiteSpace($env:TOOLKIT_REPLAY_FILE)) {
+        try {
+            if (Test-Path -LiteralPath $env:TOOLKIT_REPLAY_FILE) {
+                Remove-Item -LiteralPath $env:TOOLKIT_REPLAY_FILE -Force -ErrorAction SilentlyContinue
+            }
+        } catch {}
+    }
+    $script:ToolkitReplayFileOk = $false
+}
+
+function Wait-ToolkitExitKey {
+    param(
+        [Parameter(Mandatory = $false)]
+        [string]$PausedFlagPath = '',
+        [Parameter(Mandatory = $false)]
+        [string]$Message = 'Press ENTER or ESC to close this window...'
+    )
+    $prevCtrlC = $false
+    $ctrlCSet = $false
+    try {
+        Microsoft.PowerShell.Utility\Write-Host ''
+        Microsoft.PowerShell.Utility\Write-Host '============================================================================' -ForegroundColor DarkGray
+        Microsoft.PowerShell.Utility\Write-Host 'Tip: select text with the mouse and press Ctrl+C or ENTER to copy it.' -ForegroundColor DarkGray
+        Microsoft.PowerShell.Utility\Write-Host $Message -ForegroundColor White -NoNewline
+        try {
+            $prevCtrlC = [Console]::TreatControlCAsInput
+            [Console]::TreatControlCAsInput = $true
+            $ctrlCSet = $true
+        } catch {}
+        Start-Sleep -Milliseconds 250
+        while ([Console]::KeyAvailable) { [void][Console]::ReadKey($true) }
+        while ($true) {
+            $k = [Console]::ReadKey($true)
+            if ($k.Key -eq [ConsoleKey]::Enter -or $k.Key -eq [ConsoleKey]::Escape) { break }
+        }
+        Microsoft.PowerShell.Utility\Write-Host ''
+    } catch {
+        try { [void](Read-Host '') } catch {}
+    } finally {
+        if ($ctrlCSet) {
+            try { [Console]::TreatControlCAsInput = $prevCtrlC } catch {}
+        }
+    }
+    if (-not [string]::IsNullOrWhiteSpace($PausedFlagPath)) {
+        try { [System.IO.File]::WriteAllText($PausedFlagPath, '1', [System.Text.Encoding]::ASCII) } catch {}
+    }
+}
+# <<< COMPONENT components/shared/Toolkit-ScrollbackReplay.ps1
+
+# >>> COMPONENT components/shared/Toolkit-SessionGuards.ps1
+# ============================================================================
+# Component : Toolkit-SessionGuards
+# Version   : 1.0.0
+# Requires  : Windows PowerShell 5.1 or PowerShell 7.x, Set-StrictMode 2.0 safe
+# Depends on: console/Toolkit-ScrollbackReplay.ps1 (Enter-/Exit-ToolkitAltBuffer)
+# Purpose   : Session-only console and power guards. Nothing is written to the
+#             registry or the power plan; everything is restored on exit.
+#               - QuickEdit off while running (a stray click can't pause the run)
+#               - Idle sleep blocked while running (SetThreadExecutionState)
+#               - VT processing enabled on conhost.exe so escape codes work
+#               - No-scroll alternate buffer (default on, -AllowScroll to skip)
+#               - Windows Terminal taskbar progress (OSC 9;4)
+#             Exit-ToolkitSessionGuards restores QuickEdit FIRST, then leaves
+#             the alternate buffer and replays the session output, so the
+#             operator can scroll back and select/copy text immediately.
+# Source    : Merged from Windows11-EventViewer-Diagnostic v2.5.0
+#             (Session-Guards.ps1) and Windows11-AuditMode-Sysprep v3.1.0
+#             (Repair-ConsoleProgress.ps1).
+# ============================================================================
+Set-StrictMode -Version 2.0
+
+$script:ToolkitGuardWin32Loaded      = $false
+$script:ToolkitGuardInputHandle      = [IntPtr]::Zero
+$script:ToolkitGuardInputMode        = [uint32]0
+$script:ToolkitGuardInputModeSaved   = $false
+$script:ToolkitGuardOutputHandle     = [IntPtr]::Zero
+$script:ToolkitGuardOutputMode       = [uint32]0
+$script:ToolkitGuardOutputModeSaved  = $false
+$script:ToolkitGuardSleepActive      = $false
+$script:ToolkitGuardIsWindowsTerminal = (-not [string]::IsNullOrEmpty($env:WT_SESSION))
+
+function Initialize-ToolkitGuardInterop {
+    if ($script:ToolkitGuardWin32Loaded) { return }
+    if ($null -ne ('ToolkitConsoleGuard' -as [type])) {
+        $script:ToolkitGuardWin32Loaded = $true
+        return
+    }
+    $csCode = @'
+using System;
+using System.Runtime.InteropServices;
+
+public static class ToolkitConsoleGuard {
+    public const int STD_INPUT_HANDLE = -10;
+    public const int STD_OUTPUT_HANDLE = -11;
+    public const uint ENABLE_VIRTUAL_TERMINAL_PROCESSING = 0x0004;
+    public const uint ENABLE_QUICK_EDIT_MODE = 0x0040;
+    public const uint ENABLE_EXTENDED_FLAGS = 0x0080;
+    public const uint ES_CONTINUOUS = 0x80000000;
+    public const uint ES_SYSTEM_REQUIRED = 0x00000001;
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    public static extern uint SetThreadExecutionState(uint esFlags);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    public static extern IntPtr GetStdHandle(int nStdHandle);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    public static extern bool GetConsoleMode(IntPtr hConsoleHandle, out uint lpMode);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    public static extern bool SetConsoleMode(IntPtr hConsoleHandle, uint dwMode);
+}
+'@
+    try {
+        Add-Type -TypeDefinition $csCode -Language CSharp -ErrorAction Stop
+        $script:ToolkitGuardWin32Loaded = $true
+    } catch {
+        $script:ToolkitGuardWin32Loaded = $false
+    }
+}
+
+function Set-ToolkitTaskbarProgress {
+    param(
+        [Parameter(Mandatory = $true)]
+        [ValidateRange(0, 4)]
+        [int]$State,
+        [Parameter(Mandatory = $false)]
+        [int]$Percent = 0
+    )
+    if (-not $script:ToolkitGuardIsWindowsTerminal) { return }
+    $p = [Math]::Max(0, [Math]::Min(100, $Percent))
+    try {
+        [Console]::Write(('{0}]9;4;{1};{2}{3}' -f [char]27, $State, $p, [char]7))
+    } catch {}
+}
+
+function Enter-ToolkitSessionGuards {
+    param(
+        [Parameter(Mandatory = $false)]
+        [bool]$AllowScroll = $false,
+        [Parameter(Mandatory = $false)]
+        [bool]$NonInteractive = $false
+    )
+    Initialize-ToolkitGuardInterop
+    $invalidHandle = New-Object System.IntPtr(-1)
+    $quickEditOff = $false
+    $vtReady = $script:ToolkitGuardIsWindowsTerminal
+
+    if ($script:ToolkitGuardWin32Loaded) {
+        # 1. Idle sleep guard
+        try {
+            $flags = [uint32]([ToolkitConsoleGuard]::ES_CONTINUOUS -bor [ToolkitConsoleGuard]::ES_SYSTEM_REQUIRED)
+            $script:ToolkitGuardSleepActive = ([ToolkitConsoleGuard]::SetThreadExecutionState($flags) -ne 0)
+        } catch {
+            $script:ToolkitGuardSleepActive = $false
+        }
+
+        # 2. QuickEdit off (original input mode saved for exact restore)
+        try {
+            $hIn = [ToolkitConsoleGuard]::GetStdHandle([ToolkitConsoleGuard]::STD_INPUT_HANDLE)
+            $mode = [uint32]0
+            if ($hIn -ne [IntPtr]::Zero -and $hIn -ne $invalidHandle -and [ToolkitConsoleGuard]::GetConsoleMode($hIn, [ref]$mode)) {
+                $script:ToolkitGuardInputHandle = $hIn
+                $script:ToolkitGuardInputMode = $mode
+                $clearMask = [uint32]([uint32]::MaxValue -bxor [ToolkitConsoleGuard]::ENABLE_QUICK_EDIT_MODE)
+                $newMode = [uint32](([uint32]$mode -band $clearMask) -bor [ToolkitConsoleGuard]::ENABLE_EXTENDED_FLAGS)
+                if ([ToolkitConsoleGuard]::SetConsoleMode($hIn, $newMode)) {
+                    $script:ToolkitGuardInputModeSaved = $true
+                    $quickEditOff = $true
+                }
+            }
+        } catch {}
+
+        # 3. VT processing on conhost.exe so the alternate buffer escape codes work
+        if (-not $vtReady) {
+            try {
+                $hOut = [ToolkitConsoleGuard]::GetStdHandle([ToolkitConsoleGuard]::STD_OUTPUT_HANDLE)
+                $outMode = [uint32]0
+                $vtBit = [ToolkitConsoleGuard]::ENABLE_VIRTUAL_TERMINAL_PROCESSING
+                if ($hOut -ne [IntPtr]::Zero -and $hOut -ne $invalidHandle -and [ToolkitConsoleGuard]::GetConsoleMode($hOut, [ref]$outMode)) {
+                    if (([uint32]$outMode -band $vtBit) -ne 0) {
+                        $vtReady = $true
+                    } elseif ([ToolkitConsoleGuard]::SetConsoleMode($hOut, [uint32]([uint32]$outMode -bor $vtBit))) {
+                        $script:ToolkitGuardOutputHandle = $hOut
+                        $script:ToolkitGuardOutputMode = $outMode
+                        $script:ToolkitGuardOutputModeSaved = $true
+                        $vtReady = $true
+                    }
+                }
+            } catch {}
+        }
+    }
+
+    # 4. No-scroll alternate buffer (interactive, VT-capable, not redirected, no /AllowScroll)
+    $noScroll = $false
+    $interactiveOut = $false
+    try {
+        $interactiveOut = (-not $NonInteractive) -and [Environment]::UserInteractive -and (-not [Console]::IsOutputRedirected)
+    } catch {
+        $interactiveOut = $false
+    }
+    if ((-not $AllowScroll) -and $interactiveOut -and $vtReady) {
+        $noScroll = Enter-ToolkitAltBuffer
+    }
+
+    return [PSCustomObject]@{
+        Host         = $(if ($script:ToolkitGuardIsWindowsTerminal) { 'Windows Terminal' } else { 'Console Host' })
+        QuickEditOff = $quickEditOff
+        SleepGuard   = $script:ToolkitGuardSleepActive
+        NoScroll     = $noScroll
+        VtReady      = $vtReady
+    }
+}
+
+function Exit-ToolkitSessionGuards {
+    param(
+        [Parameter(Mandatory = $false)]
+        [switch]$NoReplay
+    )
+    Set-ToolkitTaskbarProgress -State 0 -Percent 0
+
+    # Restore QuickEdit before the replay so the operator can select text at once
+    if ($script:ToolkitGuardWin32Loaded -and $script:ToolkitGuardInputModeSaved) {
+        try {
+            $restoreMode = [uint32]([uint32]$script:ToolkitGuardInputMode -bor [ToolkitConsoleGuard]::ENABLE_EXTENDED_FLAGS)
+            [void][ToolkitConsoleGuard]::SetConsoleMode($script:ToolkitGuardInputHandle, $restoreMode)
+        } catch {}
+        $script:ToolkitGuardInputModeSaved = $false
+    }
+
+    # Leave the alternate buffer (needs VT still on) and replay the session output
+    if ($NoReplay) {
+        Exit-ToolkitAltBuffer -NoReplay
+    } else {
+        Exit-ToolkitAltBuffer
+    }
+
+    if ($script:ToolkitGuardWin32Loaded -and $script:ToolkitGuardOutputModeSaved) {
+        try { [void][ToolkitConsoleGuard]::SetConsoleMode($script:ToolkitGuardOutputHandle, $script:ToolkitGuardOutputMode) } catch {}
+        $script:ToolkitGuardOutputModeSaved = $false
+    }
+
+    if ($script:ToolkitGuardWin32Loaded -and $script:ToolkitGuardSleepActive) {
+        try { [void][ToolkitConsoleGuard]::SetThreadExecutionState([ToolkitConsoleGuard]::ES_CONTINUOUS) } catch {}
+        $script:ToolkitGuardSleepActive = $false
+    }
+}
+# <<< COMPONENT components/shared/Toolkit-SessionGuards.ps1
+
+# >>> COMPONENT components/shared/Toolkit-Activity.ps1
+# ============================================================================
+# Component : Toolkit-Activity
+# Version   : 1.0.0
+# Requires  : Windows PowerShell 5.1 or PowerShell 7.x, Set-StrictMode 2.0 safe
+# Depends on: optional console/Toolkit-SessionGuards.ps1 (Set-ToolkitTaskbarProgress,
+#             used for the Windows Terminal tab/taskbar indicator when loaded)
+# Purpose   : Show that a tool is running and how far it has got WITHOUT
+#             Write-Progress. Write-Progress draws a block at the top of the
+#             window that does not survive the no-scroll alternate buffer,
+#             leaves artifacts on conhost, is lost from logs, and does not move
+#             while a native program (dism.exe, sfc.exe, chkdsk.exe) is busy.
+#
+#             Four indicators, all optional and all safe to call when the
+#             console is redirected or non-interactive:
+#               1. Step lines   "[06:14:02] Step 3 of 7: DISM ScanHealth"
+#                               (Write-Host, so they are logged and replayed)
+#               2. Live status  one line redrawn in place with a spinner,
+#                               the step, the label, percent if known and the
+#                               elapsed time. Never logged (it is transient).
+#               3. Heartbeat    the window title changes every second
+#                               "[/ RUNNING 03:12 3/7 42%] Tool - Label"
+#                               from a background runspace, so the operator can
+#                               see the script is alive even while the main
+#                               thread is blocked in a long cmdlet or exe.
+#               4. Taskbar      Windows Terminal tab/taskbar progress (OSC 9;4):
+#                               percent when known, indeterminate otherwise,
+#                               paused (yellow) while waiting for input.
+#
+#   Start-ToolkitActivity            -Name <tool> [-TotalSteps <n>] [-NoHeartbeat]
+#   Set-ToolkitActivityStep          -Step <n> -Label <text> [-Percent <0-100>]
+#   Write-ToolkitActivityStatus      [-Text <text>] [-Percent <0-100>]
+#   Clear-ToolkitActivityStatus
+#   Set-ToolkitActivityWaiting       [-Waiting <bool>] [-Reason <text>]
+#   Invoke-ToolkitProcessWithActivity -FilePath <exe> [-ArgumentList <string|string[]>]
+#                                     [-Label <text>] [-LogPath <file>] [-Quiet]
+#   Stop-ToolkitActivity             [-Result Completed|Failed|Cancelled]
+#   Format-ToolkitDuration           -Duration <TimeSpan>
+#
+# Invoke-ToolkitProcessWithActivity runs a console program with its output
+# redirected to a temporary file and follows that file: lines the program
+# overwrites with carriage returns (progress bars such as
+# "[=====   42.0%   ]" or "Verification 42% complete.") update the live status
+# line and the percent instead of flooding the screen; every other line is
+# printed once with Write-Host. sfc.exe writes UTF-16 when redirected and dism
+# writes the OEM code page; both are detected. The program is never killed:
+# if the script is stopped with Ctrl+C the program keeps running and a warning
+# says so.
+#
+# Call Stop-ToolkitActivity in the outermost finally block, BEFORE
+# Exit-ToolkitSessionGuards, so the title and taskbar are restored first.
+# ============================================================================
+Set-StrictMode -Version 2.0
+
+$script:ToolkitActivityState = [hashtable]::Synchronized(@{
+    Name       = ''
+    Label      = ''
+    Step       = 0
+    Total      = 0
+    Percent    = -1
+    Waiting    = $false
+    Running    = $false
+    StartedUtc = [DateTime]::UtcNow
+    StepUtc    = [DateTime]::UtcNow
+})
+$script:ToolkitActivityLineVisible = $false
+$script:ToolkitActivityLineWidth   = 0
+$script:ToolkitActivitySpin        = 0
+$script:ToolkitActivityOrigTitle   = $null
+$script:ToolkitActivityHeartbeat   = $null
+$script:ToolkitActivityTaskbarOk   = $false
+$script:ToolkitActivityLastTaskbar = ''
+
+function Format-ToolkitDuration {
+    param(
+        [Parameter(Mandatory = $true)]
+        [TimeSpan]$Duration
+    )
+    $total = [int64][Math]::Floor($Duration.TotalSeconds)
+    if ($total -lt 0) { $total = 0 }
+    $h = [int64][Math]::Floor($total / 3600)
+    $m = [int64][Math]::Floor(($total % 3600) / 60)
+    $s = [int64]($total % 60)
+    if ($h -gt 0) { return ('{0}h {1:00}m {2:00}s' -f $h, $m, $s) }
+    if ($m -gt 0) { return ('{0}m {1:00}s' -f $m, $s) }
+    return ('{0}s' -f $s)
+}
+
+function Test-ToolkitActivityLiveConsole {
+    if ($env:TOOLKIT_NONINTERACTIVE -eq '1') { return $false }
+    try {
+        if (-not [Environment]::UserInteractive) { return $false }
+        if ([Console]::IsOutputRedirected) { return $false }
+        return $true
+    } catch {
+        return $false
+    }
+}
+
+function Set-ToolkitActivityTaskbar {
+    param([int]$State, [int]$Percent = 0)
+    if (-not $script:ToolkitActivityTaskbarOk) { return }
+    $key = [string]$State + ':' + [string]$Percent
+    if ($key -eq $script:ToolkitActivityLastTaskbar) { return }
+    $script:ToolkitActivityLastTaskbar = $key
+    try { Set-ToolkitTaskbarProgress -State $State -Percent $Percent } catch {}
+}
+
+function Update-ToolkitActivityTaskbar {
+    $st = $script:ToolkitActivityState
+    if (-not $st.Running) { return }
+    if ($st.Waiting) {
+        $p = [Math]::Max(0, [int]$st.Percent)
+        Set-ToolkitActivityTaskbar -State 4 -Percent $p
+    } elseif ($st.Percent -ge 0) {
+        Set-ToolkitActivityTaskbar -State 1 -Percent ([int]$st.Percent)
+    } else {
+        Set-ToolkitActivityTaskbar -State 3 -Percent 0
+    }
+}
+
+function Start-ToolkitActivityHeartbeat {
+    if ($null -ne $script:ToolkitActivityHeartbeat) { return }
+    $body = {
+        param($S)
+        $frames = @('|', '/', '-', '\')
+        $i = 0
+        while ($S.Running) {
+            try {
+                $el = [DateTime]::UtcNow - $S.StartedUtc
+                $sec = [int64][Math]::Floor($el.TotalSeconds)
+                if ($sec -ge 3600) {
+                    $clock = '{0}:{1:00}:{2:00}' -f [int64][Math]::Floor($sec / 3600), [int64][Math]::Floor(($sec % 3600) / 60), ($sec % 60)
+                } else {
+                    $clock = '{0:00}:{1:00}' -f [int64][Math]::Floor($sec / 60), ($sec % 60)
+                }
+                $tag = 'RUNNING'
+                if ($S.Waiting) { $tag = 'WAITING FOR INPUT' }
+                $extra = ''
+                if ($S.Total -gt 0 -and $S.Step -gt 0) { $extra += ' ' + $S.Step + '/' + $S.Total }
+                if ($S.Percent -ge 0) { $extra += ' ' + $S.Percent + '%' }
+                $t = '[' + $frames[$i % 4] + ' ' + $tag + ' ' + $clock + $extra + '] ' + $S.Name
+                if (-not [string]::IsNullOrEmpty($S.Label)) { $t += ' - ' + $S.Label }
+                [Console]::Title = $t
+            } catch {}
+            $i++
+            Start-Sleep -Milliseconds 1000
+        }
+    }
+    try {
+        $ps = [PowerShell]::Create()
+        [void]$ps.AddScript($body.ToString()).AddArgument($script:ToolkitActivityState)
+        $handle = $ps.BeginInvoke()
+        $script:ToolkitActivityHeartbeat = @{ PS = $ps; Handle = $handle }
+    } catch {
+        $script:ToolkitActivityHeartbeat = $null
+    }
+}
+
+function Stop-ToolkitActivityHeartbeat {
+    $hb = $script:ToolkitActivityHeartbeat
+    if ($null -eq $hb) { return }
+    $script:ToolkitActivityHeartbeat = $null
+    try {
+        [void]$hb.Handle.AsyncWaitHandle.WaitOne(2000)
+        if (-not $hb.Handle.IsCompleted) { [void]$hb.PS.Stop() }
+    } catch {}
+    try { $hb.PS.Dispose() } catch {}
+}
+
+function Start-ToolkitActivity {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$Name,
+        [Parameter(Mandatory = $false)]
+        [ValidateRange(0, 1000)]
+        [int]$TotalSteps = 0,
+        [Parameter(Mandatory = $false)]
+        [switch]$NoHeartbeat
+    )
+    $st = $script:ToolkitActivityState
+    $st.Name = $Name
+    $st.Label = 'Starting'
+    $st.Step = 0
+    $st.Total = $TotalSteps
+    $st.Percent = -1
+    $st.Waiting = $false
+    $st.StartedUtc = [DateTime]::UtcNow
+    $st.StepUtc = [DateTime]::UtcNow
+    $st.Running = $true
+
+    if ($null -eq $script:ToolkitActivityOrigTitle) {
+        try { $script:ToolkitActivityOrigTitle = [Console]::Title } catch { $script:ToolkitActivityOrigTitle = $null }
+    }
+    $script:ToolkitActivityTaskbarOk = ($null -ne (Get-Command -Name Set-ToolkitTaskbarProgress -CommandType Function -ErrorAction SilentlyContinue))
+    $script:ToolkitActivityLastTaskbar = ''
+    Update-ToolkitActivityTaskbar
+    if (-not $NoHeartbeat) { Start-ToolkitActivityHeartbeat }
+}
+
+function Clear-ToolkitActivityStatus {
+    if (-not $script:ToolkitActivityLineVisible) { return }
+    $script:ToolkitActivityLineVisible = $false
+    try {
+        $w = [Math]::Max(1, $script:ToolkitActivityLineWidth)
+        [Console]::Write(([string][char]13 + (' ' * $w) + [string][char]13))
+    } catch {}
+}
+
+function Set-ToolkitActivityStep {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]
+        [ValidateRange(0, 1000)]
+        [int]$Step,
+        [Parameter(Mandatory = $true)]
+        [string]$Label,
+        [Parameter(Mandatory = $false)]
+        [ValidateRange(-1, 100)]
+        [int]$Percent = -1
+    )
+    $st = $script:ToolkitActivityState
+    Clear-ToolkitActivityStatus
+    $st.Step = $Step
+    $st.Label = $Label
+    $st.Waiting = $false
+    $st.StepUtc = [DateTime]::UtcNow
+    if ($Percent -ge 0) {
+        $st.Percent = $Percent
+    } elseif ($st.Total -gt 0 -and $Step -gt 0) {
+        $st.Percent = [int][Math]::Floor(100.0 * ($Step - 1) / $st.Total)
+    } else {
+        $st.Percent = -1
+    }
+    $head = '[' + (Get-Date).ToString('HH:mm:ss') + '] '
+    if ($st.Total -gt 0 -and $Step -gt 0) {
+        $head += 'Step ' + $Step + ' of ' + $st.Total + ': '
+    }
+    Write-Host ''
+    Write-Host ($head + $Label) -ForegroundColor Cyan
+    Update-ToolkitActivityTaskbar
+}
+
+function Write-ToolkitActivityStatus {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $false)]
+        [string]$Text = '',
+        [Parameter(Mandatory = $false)]
+        [double]$Percent = -1
+    )
+    $st = $script:ToolkitActivityState
+    if ($Percent -ge 0) {
+        $st.Percent = [int][Math]::Min(100, [Math]::Floor($Percent))
+        Update-ToolkitActivityTaskbar
+    }
+    if (-not (Test-ToolkitActivityLiveConsole)) { return }
+
+    $frames = @('|', '/', '-', '\')
+    $script:ToolkitActivitySpin++
+    $spin = $frames[$script:ToolkitActivitySpin % 4]
+    $line = '  [' + $spin + '] '
+    if ($st.Total -gt 0 -and $st.Step -gt 0) { $line += $st.Step.ToString() + '/' + $st.Total + ' ' }
+    $label = $Text
+    if ([string]::IsNullOrEmpty($label)) { $label = [string]$st.Label }
+    $line += $label
+    if ($Percent -ge 0) {
+        $line += '  ' + $Percent.ToString('0.0', [System.Globalization.CultureInfo]::InvariantCulture) + '%'
+    } elseif ($st.Percent -ge 0 -and [string]::IsNullOrEmpty($Text)) {
+        $line += '  ' + $st.Percent + '%'
+    }
+    $line += '  ' + (Format-ToolkitDuration -Duration ([DateTime]::UtcNow - $st.StepUtc))
+    if ($st.Waiting) { $line += '  (waiting for input)' }
+
+    $width = 79
+    try { $width = [Math]::Max(20, [Console]::WindowWidth - 1) } catch {}
+    if ($line.Length -gt $width) { $line = $line.Substring(0, $width) }
+    $pad = [Math]::Max($line.Length, $script:ToolkitActivityLineWidth)
+    try {
+        [Console]::Write(([string][char]13 + $line.PadRight($pad)))
+        $script:ToolkitActivityLineVisible = $true
+        $script:ToolkitActivityLineWidth = $pad
+    } catch {}
+}
+
+function Set-ToolkitActivityWaiting {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $false)]
+        [bool]$Waiting = $true,
+        [Parameter(Mandatory = $false)]
+        [string]$Reason = ''
+    )
+    $st = $script:ToolkitActivityState
+    Clear-ToolkitActivityStatus
+    $st.Waiting = $Waiting
+    Update-ToolkitActivityTaskbar
+}
+
+function Stop-ToolkitActivity {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $false)]
+        [ValidateSet('Completed', 'Failed', 'Cancelled', 'Silent')]
+        [string]$Result = 'Completed'
+    )
+    $st = $script:ToolkitActivityState
+    Clear-ToolkitActivityStatus
+    $wasRunning = [bool]$st.Running
+    $st.Running = $false
+    Stop-ToolkitActivityHeartbeat
+    if ($wasRunning) {
+        Set-ToolkitActivityTaskbar -State 0 -Percent 0
+        if ($Result -ne 'Silent') {
+            $took = Format-ToolkitDuration -Duration ([DateTime]::UtcNow - $st.StartedUtc)
+            $color = 'Gray'
+            if ($Result -eq 'Failed') { $color = 'Red' } elseif ($Result -eq 'Cancelled') { $color = 'Yellow' }
+            Write-Host ('[' + (Get-Date).ToString('HH:mm:ss') + '] ' + $st.Name + ' ' + $Result.ToLowerInvariant() + ' after ' + $took + '.') -ForegroundColor $color
+        }
+    }
+    if ($null -ne $script:ToolkitActivityOrigTitle) {
+        try { [Console]::Title = $script:ToolkitActivityOrigTitle } catch {}
+        $script:ToolkitActivityOrigTitle = $null
+    }
+}
+
+function ConvertTo-ToolkitArgumentString {
+    param([object]$ArgumentList)
+    if ($null -eq $ArgumentList) { return '' }
+    if ($ArgumentList -is [string]) { return $ArgumentList }
+    $parts = New-Object System.Collections.Generic.List[string]
+    foreach ($a in @($ArgumentList)) {
+        $s = [string]$a
+        if ($s.Length -eq 0) { $parts.Add('""'); continue }
+        if ($s.IndexOfAny([char[]]@(' ', "`t", '"')) -ge 0) {
+            $s = '"' + $s.Replace('"', '\"') + '"'
+        }
+        $parts.Add($s)
+    }
+    return ($parts.ToArray() -join ' ')
+}
+
+function Get-ToolkitOemEncoding {
+    try {
+        $cp = [System.Globalization.CultureInfo]::CurrentCulture.TextInfo.OEMCodePage
+        return [System.Text.Encoding]::GetEncoding($cp)
+    } catch {
+        return [System.Text.Encoding]::Default
+    }
+}
+
+function Invoke-ToolkitProcessWithActivity {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$FilePath,
+        [Parameter(Mandatory = $false)]
+        [object]$ArgumentList = $null,
+        [Parameter(Mandatory = $false)]
+        [string]$Label = '',
+        [Parameter(Mandatory = $false)]
+        [string]$LogPath = '',
+        [Parameter(Mandatory = $false)]
+        [ValidateRange(10, 3600)]
+        [int]$HeartbeatLineSeconds = 60,
+        [Parameter(Mandatory = $false)]
+        [switch]$Quiet
+    )
+    $st = $script:ToolkitActivityState
+    if ([string]::IsNullOrEmpty($Label)) { $Label = [System.IO.Path]::GetFileName($FilePath) }
+    $prevLabel = $st.Label
+    $prevPercent = $st.Percent
+    $st.Label = $Label
+    $st.Percent = -1
+    Update-ToolkitActivityTaskbar
+
+    $tmpBase = Join-Path ([System.IO.Path]::GetTempPath()) ('tk_proc_' + [Guid]::NewGuid().ToString('N'))
+    $outFile = $tmpBase + '.out'
+    $errFile = $tmpBase + '.err'
+    $argString = ConvertTo-ToolkitArgumentString -ArgumentList $ArgumentList
+    $lines = New-Object System.Collections.Generic.List[string]
+    $lastPercent = -1.0
+    $started = [DateTime]::UtcNow
+    $exitCode = -1
+    $proc = $null
+    $fs = $null
+    $live = Test-ToolkitActivityLiveConsole
+    $percentRe = New-Object System.Text.RegularExpressions.Regex('(\d{1,3}(?:[.,]\d+)?)\s*%')
+    $progressOnlyRe = New-Object System.Text.RegularExpressions.Regex('^\s*(\[[=\-\s]*\d{1,3}(?:[.,]\d+)?\s*%[=\-\s]*\]|\d{1,3}(?:[.,]\d+)?\s*%)\s*$')
+
+    try {
+        [System.IO.File]::WriteAllText($outFile, '')
+        [System.IO.File]::WriteAllText($errFile, '')
+        $spArgs = @{
+            FilePath               = $FilePath
+            NoNewWindow            = $true
+            PassThru               = $true
+            RedirectStandardOutput = $outFile
+            RedirectStandardError  = $errFile
+            ErrorAction            = 'Stop'
+        }
+        if (-not [string]::IsNullOrEmpty($argString)) { $spArgs['ArgumentList'] = $argString }
+        $proc = Start-Process @spArgs
+        $null = $proc.Handle
+
+        $fs = [System.IO.File]::Open($outFile, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]'ReadWrite, Delete')
+        $buf = New-Object byte[] 65536
+        $decoder = $null
+        $pending = ''
+        $lastDraw = [DateTime]::MinValue
+        $lastBeat = [DateTime]::UtcNow
+        $done = $false
+        $lastTemplate = ''
+
+        while (-not $done) {
+            $exited = $proc.HasExited
+            $n = 0
+            do {
+                $n = $fs.Read($buf, 0, $buf.Length)
+                if ($n -gt 0) {
+                    if ($null -eq $decoder) {
+                        $zeros = 0
+                        $odd = 0
+                        for ($i = 1; $i -lt $n; $i += 2) { $odd++; if ($buf[$i] -eq 0) { $zeros++ } }
+                        if ($odd -gt 0 -and ($zeros / $odd) -gt 0.3) {
+                            $decoder = [System.Text.Encoding]::Unicode.GetDecoder()
+                        } else {
+                            $decoder = (Get-ToolkitOemEncoding).GetDecoder()
+                        }
+                    }
+                    $chars = New-Object char[] ($n + 4)
+                    $c = $decoder.GetChars($buf, 0, $n, $chars, 0)
+                    $pending += (New-Object string($chars, 0, $c))
+                }
+            } while ($n -gt 0)
+
+            if ($pending.Length -gt 0 -and $pending[0] -eq [char]0xFEFF) { $pending = $pending.Substring(1) }
+
+            # Complete lines end with LF. Inside a line, segments before a CR were
+            # overwritten on screen by the program: they are progress, not output.
+            $nl = $pending.LastIndexOf([char]10)
+            if ($nl -ge 0) {
+                $complete = $pending.Substring(0, $nl)
+                $pending = $pending.Substring($nl + 1)
+                foreach ($raw in $complete.Split([char]10)) {
+                    $segs = @($raw.Split([char]13) | Where-Object { $_.Trim().Length -gt 0 })
+                    if ($segs.Count -eq 0) { continue }
+                    for ($j = 0; $j -lt $segs.Count; $j++) {
+                        $m = $percentRe.Matches($segs[$j])
+                        if ($m.Count -gt 0) {
+                            $v = 0.0
+                            if ([double]::TryParse($m[$m.Count - 1].Groups[1].Value.Replace(',', '.'), [System.Globalization.NumberStyles]::Float, [System.Globalization.CultureInfo]::InvariantCulture, [ref]$v) -and $v -le 100) {
+                                if ($j -lt $segs.Count - 1 -or $progressOnlyRe.IsMatch($segs[$j])) { $lastPercent = $v }
+                            }
+                        }
+                    }
+                    $content = $segs[$segs.Count - 1]
+                    if ($progressOnlyRe.IsMatch($content)) { continue }
+                    # A short line with one percent value that repeats the previous
+                    # line's wording ("Verification 5% complete." then 6%, 7% ...)
+                    # is progress written line by line; show it once, then only
+                    # update the percent.
+                    $pm = $percentRe.Matches($content)
+                    if ($pm.Count -eq 1 -and $content.Trim().Length -le 100) {
+                        $template = $percentRe.Replace($content.Trim(), '#')
+                        $v = 0.0
+                        if ([double]::TryParse($pm[0].Groups[1].Value.Replace(',', '.'), [System.Globalization.NumberStyles]::Float, [System.Globalization.CultureInfo]::InvariantCulture, [ref]$v) -and $v -le 100) {
+                            if ($template -eq $lastTemplate -or $segs.Count -gt 1) {
+                                $lastPercent = $v
+                                $lastTemplate = $template
+                                continue
+                            }
+                            $lastTemplate = $template
+                        }
+                    } else {
+                        $lastTemplate = ''
+                    }
+                    $text = $content.TrimEnd()
+                    $lines.Add($text)
+                    if (-not $Quiet) {
+                        Clear-ToolkitActivityStatus
+                        Write-Host ('  ' + $text) -ForegroundColor Gray
+                    }
+                }
+            }
+            if ($pending.Length -gt 0) {
+                $segs = @($pending.Split([char]13) | Where-Object { $_.Trim().Length -gt 0 })
+                if ($segs.Count -gt 0) {
+                    $m = $percentRe.Matches($segs[$segs.Count - 1])
+                    if ($m.Count -gt 0) {
+                        $v = 0.0
+                        if ([double]::TryParse($m[$m.Count - 1].Groups[1].Value.Replace(',', '.'), [System.Globalization.NumberStyles]::Float, [System.Globalization.CultureInfo]::InvariantCulture, [ref]$v) -and $v -le 100) {
+                            $lastPercent = $v
+                        }
+                    }
+                }
+                # Keep only the newest CR segment so the buffer stays small.
+                $cr = $pending.LastIndexOf([char]13)
+                if ($cr -gt 0 -and $cr -lt $pending.Length - 1) { $pending = $pending.Substring($cr) }
+            }
+
+            $now = [DateTime]::UtcNow
+            if ($lastPercent -ge 0) { $st.Percent = [int][Math]::Floor($lastPercent) }
+            Update-ToolkitActivityTaskbar
+            if ($live) {
+                if (($now - $lastDraw).TotalMilliseconds -ge 250) {
+                    Write-ToolkitActivityStatus -Text $Label -Percent $lastPercent
+                    $lastDraw = $now
+                }
+            } elseif (($now - $lastBeat).TotalSeconds -ge $HeartbeatLineSeconds) {
+                $msg = '  ... ' + $Label + ' still running (' + (Format-ToolkitDuration -Duration ($now - $started))
+                if ($lastPercent -ge 0) { $msg += ', ' + $lastPercent.ToString('0.0', [System.Globalization.CultureInfo]::InvariantCulture) + '%' }
+                Write-Host ($msg + ')') -ForegroundColor DarkGray
+                $lastBeat = $now
+            }
+
+            if ($exited) {
+                $done = $true
+            } else {
+                Start-Sleep -Milliseconds 200
+            }
+        }
+
+        if ($pending.Trim().Length -gt 0) {
+            $segs = @($pending.Split([char]13) | Where-Object { $_.Trim().Length -gt 0 })
+            if ($segs.Count -gt 0 -and -not $progressOnlyRe.IsMatch($segs[$segs.Count - 1])) {
+                $text = $segs[$segs.Count - 1].TrimEnd()
+                $lines.Add($text)
+                if (-not $Quiet) { Clear-ToolkitActivityStatus; Write-Host ('  ' + $text) -ForegroundColor Gray }
+            }
+        }
+
+        $proc.WaitForExit()
+        $exitCode = [int]$proc.ExitCode
+    } finally {
+        Clear-ToolkitActivityStatus
+        if ($null -ne $fs) { try { $fs.Dispose() } catch {} }
+        if ($null -ne $proc -and -not $proc.HasExited) {
+            Write-Host ('[WARN] ' + $Label + ' is still running in the background (process id ' + $proc.Id + '). Let it finish before running repairs again.') -ForegroundColor Yellow
+        }
+        $errText = ''
+        try {
+            if (Test-Path -LiteralPath $errFile) {
+                $errText = [System.IO.File]::ReadAllText($errFile, (Get-ToolkitOemEncoding))
+            }
+        } catch {}
+        if (-not [string]::IsNullOrEmpty($LogPath)) {
+            try {
+                $logLines = New-Object System.Collections.Generic.List[string]
+                $logLines.Add('Command : ' + $FilePath + ' ' + $argString)
+                $logLines.Add('Started : ' + $started.ToLocalTime().ToString('yyyy-MM-dd HH:mm:ss'))
+                foreach ($l in $lines) { $logLines.Add($l) }
+                if ($errText.Trim().Length -gt 0) { $logLines.Add('--- stderr ---'); $logLines.Add($errText.TrimEnd()) }
+                $logLines.Add('ExitCode: ' + $exitCode)
+                [System.IO.File]::AppendAllLines($LogPath, [string[]]$logLines.ToArray(), (New-Object System.Text.UTF8Encoding($false)))
+            } catch {}
+        }
+        foreach ($f in @($outFile, $errFile)) {
+            try { Remove-Item -LiteralPath $f -Force -ErrorAction SilentlyContinue } catch {}
+        }
+        $st.Label = $prevLabel
+        if ($lastPercent -lt 0) { $st.Percent = $prevPercent }
+    }
+
+    $errLines = @()
+    if ($errText.Trim().Length -gt 0) {
+        $errLines = @($errText -split "`r?`n" | Where-Object { $_.Trim().Length -gt 0 })
+        if (-not $Quiet) {
+            foreach ($e in $errLines) { Write-Host ('  ' + $e) -ForegroundColor Yellow }
+        }
+    }
+    $duration = [DateTime]::UtcNow - $started
+    return [PSCustomObject]@{
+        ExitCode    = $exitCode
+        Output      = [string[]]$lines.ToArray()
+        ErrorOutput = [string[]]$errLines
+        LastPercent = $lastPercent
+        Duration    = $duration
+        DurationText = (Format-ToolkitDuration -Duration $duration)
+    }
+}
+# <<< COMPONENT components/shared/Toolkit-Activity.ps1
+
+# >>> COMPONENT components/shared/Toolkit-MemoryCheck.ps1
+# ============================================================================
+# Component : Toolkit-MemoryCheck
+# Version   : 1.0.0
+# Requires  : Windows PowerShell 5.1 or PowerShell 7.x, Set-StrictMode 2.0 safe
+# Depends on: nothing (read-only)
+# Purpose   : Free-RAM check before a tool starts heavy work. It WARNS and
+#             returns an object; it never blocks or exits. The caller decides
+#             what to do with the result.
+#               Get-ToolkitMemoryStatus - available / total physical memory and
+#                                         available commit, in MB
+#               Test-ToolkitFreeMemory  - compare with a minimum (and optional
+#                                         recommended) value and print one line
+#
+# Data source: Win32_OperatingSystem (FreePhysicalMemory = memory available to
+# programs, which includes the standby cache; TotalVisibleMemorySize; and
+# FreeVirtualMemory = commit still available). Values are reported by WMI in
+# KB. Fallbacks: Get-WmiObject (Windows PowerShell 5.1) and
+# Microsoft.VisualBasic.Devices.ComputerInfo.
+#
+# Thresholds are per tool. The values in README.md are toolkit guidance from
+# testing, not Microsoft-published requirements (Windows 11 itself requires
+# 4 GB of installed RAM).
+# ============================================================================
+Set-StrictMode -Version 2.0
+
+function Get-ToolkitMemoryStatus {
+    [CmdletBinding()]
+    param()
+    $result = [ordered]@{
+        FreeMB        = -1
+        TotalMB       = -1
+        FreePercent   = -1
+        CommitFreeMB  = -1
+        Source        = ''
+        Error         = ''
+    }
+
+    $os = $null
+    try {
+        $os = Get-CimInstance -ClassName Win32_OperatingSystem -OperationTimeoutSec 20 -ErrorAction Stop
+        $result.Source = 'Win32_OperatingSystem (CIM)'
+    } catch {
+        $result.Error = $_.Exception.Message
+        if (Get-Command -Name Get-WmiObject -ErrorAction SilentlyContinue) {
+            try {
+                $os = Get-WmiObject -Class Win32_OperatingSystem -ErrorAction Stop
+                $result.Source = 'Win32_OperatingSystem (WMI)'
+                $result.Error = ''
+            } catch {
+                $result.Error = $_.Exception.Message
+            }
+        }
+    }
+
+    if ($null -ne $os) {
+        try {
+            $result.FreeMB  = [int64][Math]::Floor([double]$os.FreePhysicalMemory / 1024)
+            $result.TotalMB = [int64][Math]::Floor([double]$os.TotalVisibleMemorySize / 1024)
+            $p = $os.PSObject.Properties['FreeVirtualMemory']
+            if ($null -ne $p -and $null -ne $p.Value) {
+                $result.CommitFreeMB = [int64][Math]::Floor([double]$p.Value / 1024)
+            }
+        } catch {
+            $result.Error = $_.Exception.Message
+            $result.FreeMB = -1
+        }
+    }
+
+    if ($result.FreeMB -lt 0 -or $result.TotalMB -le 0) {
+        try {
+            Add-Type -AssemblyName Microsoft.VisualBasic -ErrorAction Stop
+            $ci = New-Object Microsoft.VisualBasic.Devices.ComputerInfo
+            $result.FreeMB  = [int64][Math]::Floor([double]$ci.AvailablePhysicalMemory / 1MB)
+            $result.TotalMB = [int64][Math]::Floor([double]$ci.TotalPhysicalMemory / 1MB)
+            $result.Source  = 'Microsoft.VisualBasic.Devices.ComputerInfo'
+            $result.Error   = ''
+        } catch {
+            if ([string]::IsNullOrEmpty($result.Error)) { $result.Error = $_.Exception.Message }
+        }
+    }
+
+    if ($result.FreeMB -ge 0 -and $result.TotalMB -gt 0) {
+        $result.FreePercent = [int][Math]::Round(100.0 * $result.FreeMB / $result.TotalMB)
+    }
+    return [PSCustomObject]$result
+}
+
+function Test-ToolkitFreeMemory {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]
+        [ValidateRange(64, 1048576)]
+        [int]$MinimumMB,
+
+        [Parameter(Mandatory = $false)]
+        [ValidateRange(0, 1048576)]
+        [int]$RecommendedMB = 0,
+
+        [Parameter(Mandatory = $false)]
+        [string]$Purpose = 'this tool',
+
+        [Parameter(Mandatory = $false)]
+        [switch]$Quiet
+    )
+    $st = Get-ToolkitMemoryStatus
+    $rec = [Math]::Max($RecommendedMB, $MinimumMB)
+
+    $level = 'OK'
+    $met = $true
+    $msg = ''
+    if ($st.FreeMB -lt 0) {
+        $level = 'Unknown'
+        $why = ([string]$st.Error -split "`r?`n")[0]
+        $msg = 'Free memory could not be read (' + $why + '); continuing without the memory check.'
+    } elseif ($st.TotalMB -lt $MinimumMB) {
+        $level = 'BelowMinimum'
+        $met = $false
+        $msg = 'This PC has ' + $st.TotalMB + ' MB of RAM in total, less than the ' + $MinimumMB + ' MB that ' + $Purpose + ' needs. It may run very slowly or fail.'
+    } elseif ($st.FreeMB -lt $MinimumMB) {
+        $level = 'BelowMinimum'
+        $met = $false
+        $msg = 'Only ' + $st.FreeMB + ' MB of ' + $st.TotalMB + ' MB RAM is free; ' + $Purpose + ' needs at least ' + $MinimumMB + ' MB. Close other programs (browsers, games, virtual machines) or restart, then run it again.'
+    } elseif ($st.FreeMB -lt $rec) {
+        $level = 'Low'
+        $msg = [string]$st.FreeMB + ' MB of ' + $st.TotalMB + ' MB RAM is free, below the ' + $rec + ' MB recommended for ' + $Purpose + '. It will run but may be slow.'
+    } else {
+        $msg = [string]$st.FreeMB + ' MB of ' + $st.TotalMB + ' MB RAM is free (minimum ' + $MinimumMB + ' MB).'
+    }
+
+    if (-not $Quiet) {
+        switch ($level) {
+            'OK'           { Write-Host ('[PASS] Memory: ' + $msg) -ForegroundColor Green }
+            'Low'          { Write-Host ('[WARN] Memory: ' + $msg) -ForegroundColor Yellow }
+            'BelowMinimum' { Write-Host ('[WARN] Memory: ' + $msg) -ForegroundColor Yellow }
+            default        { Write-Host ('[INFO] Memory: ' + $msg) -ForegroundColor Gray }
+        }
+    }
+
+    return [PSCustomObject]@{
+        FreeMB        = $st.FreeMB
+        TotalMB       = $st.TotalMB
+        CommitFreeMB  = $st.CommitFreeMB
+        MinimumMB     = $MinimumMB
+        RecommendedMB = $rec
+        Met           = $met
+        Level         = $level
+        Message       = $msg
+        Source        = $st.Source
+    }
+}
+# <<< COMPONENT components/shared/Toolkit-MemoryCheck.ps1
+
+# >>> COMPONENT components/shared/Toolkit-Log.ps1
+# ============================================================================
+# Component : Toolkit-Log
+# Version   : 1.0.0
+# Requires  : Windows PowerShell 5.1 or PowerShell 7.x, Set-StrictMode 2.0 safe
+# Depends on: nothing
+# Purpose   : Default UTF-8 (no BOM) debug log + Start-Transcript, opt-out with
+#             $env:TOOLKIT_NO_LOG = '1' (/NoLog). Log folder candidates, first
+#             writable wins: <PreferredDir>\logs, %PUBLIC%\Documents\<FallbackFolderName>,
+#             %TEMP%\<FallbackFolderName>.
+#               Initialize-ToolkitLog   - create log + start transcript, returns log path
+#               Write-ToolkitLog        - console line (Write-Host, colored) + log line
+#               Write-ToolkitDebugOnly  - log line only
+#               Stop-ToolkitLog         - footer with exit code + Stop-Transcript
+#             Call Stop-ToolkitLog BEFORE Exit-ToolkitAltBuffer so the replayed
+#             output is not written to the transcript a second time.
+# Source    : Write-ToolkitLog.ps1 from the Audit Mode / Sysprep repo, v3.1.0.
+#             The fallback folder name is now a parameter instead of fixed.
+# ============================================================================
+Set-StrictMode -Version 2.0
+
+$script:ToolkitLogPath        = ''
+$script:ToolkitTranscriptPath = ''
+$script:ToolkitTranscriptOn   = $false
+$script:ToolkitUtf8NoBom      = New-Object System.Text.UTF8Encoding($false)
+
+function Initialize-ToolkitLog {
+    param(
+        [Parameter(Mandatory = $false)]
+        [string]$PreferredDir = '',
+        [Parameter(Mandatory = $false)]
+        [string]$Prefix = 'Toolkit',
+        [Parameter(Mandatory = $false)]
+        [string]$FallbackFolderName = 'Toolkit-Logs'
+    )
+    if ($env:TOOLKIT_NO_LOG -eq '1') {
+        $script:ToolkitLogPath = ''
+        return ''
+    }
+
+    $candidates = @()
+    if (-not [string]::IsNullOrWhiteSpace($PreferredDir)) {
+        $candidates += (Join-Path $PreferredDir 'logs')
+    }
+    if (-not [string]::IsNullOrWhiteSpace($env:PUBLIC)) {
+        $candidates += (Join-Path (Join-Path $env:PUBLIC 'Documents') $FallbackFolderName)
+    }
+    if (-not [string]::IsNullOrWhiteSpace($env:TEMP)) {
+        $candidates += (Join-Path $env:TEMP $FallbackFolderName)
+    }
+
+    $logDir = ''
+    foreach ($dir in $candidates) {
+        try {
+            if (-not (Test-Path -LiteralPath $dir)) {
+                New-Item -ItemType Directory -Path $dir -Force -ErrorAction Stop | Out-Null
+            }
+            $probe = Join-Path $dir ('.write_test_' + [Guid]::NewGuid().ToString('N'))
+            [System.IO.File]::WriteAllText($probe, 'ok', $script:ToolkitUtf8NoBom)
+            Remove-Item -LiteralPath $probe -Force -ErrorAction SilentlyContinue
+            $logDir = $dir
+            break
+        } catch {
+            continue
+        }
+    }
+
+    if ([string]::IsNullOrWhiteSpace($logDir)) {
+        return ''
+    }
+
+    $stamp = (Get-Date).ToString('yyyyMMdd_HHmmss')
+    $comp  = if ([string]::IsNullOrWhiteSpace($env:COMPUTERNAME)) { 'LOCALHOST' } else { $env:COMPUTERNAME }
+    $script:ToolkitLogPath        = Join-Path $logDir ($Prefix + '_Debug_' + $comp + '_' + $stamp + '.log')
+    $script:ToolkitTranscriptPath = Join-Path $logDir ($Prefix + '_Transcript_' + $comp + '_' + $stamp + '.log')
+
+    $header = @(
+        '============================================================================',
+        ('Session Start : ' + (Get-Date).ToString('yyyy-MM-dd HH:mm:ss zzz')),
+        ('Computer      : ' + $comp),
+        ('User          : ' + $env:USERDOMAIN + '\' + $env:USERNAME),
+        ('PowerShell    : ' + $PSVersionTable.PSVersion.ToString() + ' (' + $PSVersionTable.PSEdition + ')'),
+        ('OS Process    : 64BitProcess=' + [Environment]::Is64BitProcess + ' | 64BitOS=' + [Environment]::Is64BitOperatingSystem),
+        ('WT_SESSION    : ' + $(if ($env:WT_SESSION) { 'Active' } else { 'None (conhost)' })),
+        '============================================================================'
+    )
+    try {
+        [System.IO.File]::WriteAllLines($script:ToolkitLogPath, $header, $script:ToolkitUtf8NoBom)
+    } catch {
+        $script:ToolkitLogPath = ''
+    }
+
+    try {
+        Start-Transcript -Path $script:ToolkitTranscriptPath -Force -ErrorAction Stop | Out-Null
+        $script:ToolkitTranscriptOn = $true
+    } catch {
+        $script:ToolkitTranscriptOn = $false
+    }
+
+    return $script:ToolkitLogPath
+}
+
+function Write-ToolkitDebugOnly {
+    param(
+        [Parameter(Mandatory = $false)]
+        [AllowEmptyString()]
+        [string]$Message = ''
+    )
+    if ([string]::IsNullOrWhiteSpace($script:ToolkitLogPath)) { return }
+    try {
+        $ts = (Get-Date).ToString('yyyy-MM-dd HH:mm:ss.fff')
+        [System.IO.File]::AppendAllText($script:ToolkitLogPath, ('[' + $ts + '] [DEBUG] ' + $Message + [Environment]::NewLine), $script:ToolkitUtf8NoBom)
+    } catch {}
+}
+
+function Write-ToolkitLog {
+    param(
+        [Parameter(Mandatory = $false, Position = 0)]
+        [AllowEmptyString()]
+        [string]$Message = '',
+        [Parameter(Mandatory = $false, Position = 1)]
+        [string]$Color = 'White'
+    )
+    try {
+        if ([string]::IsNullOrEmpty($Message)) {
+            Write-Host ''
+        } else {
+            Write-Host $Message -ForegroundColor $Color
+        }
+    } catch {
+        Write-Host $Message
+    }
+
+    if (-not [string]::IsNullOrWhiteSpace($script:ToolkitLogPath)) {
+        try {
+            $ts = (Get-Date).ToString('yyyy-MM-dd HH:mm:ss.fff')
+            [System.IO.File]::AppendAllText($script:ToolkitLogPath, ('[' + $ts + '] ' + $Message + [Environment]::NewLine), $script:ToolkitUtf8NoBom)
+        } catch {}
+    }
+}
+
+function Stop-ToolkitLog {
+    param(
+        [Parameter(Mandatory = $false)]
+        [int]$ExitCode = 0
+    )
+    if (-not [string]::IsNullOrWhiteSpace($script:ToolkitLogPath)) {
+        try {
+            $footer = '[' + (Get-Date).ToString('yyyy-MM-dd HH:mm:ss.fff') + '] Session End | ExitCode=' + $ExitCode + [Environment]::NewLine
+            [System.IO.File]::AppendAllText($script:ToolkitLogPath, $footer, $script:ToolkitUtf8NoBom)
+        } catch {}
+    }
+    if ($script:ToolkitTranscriptOn) {
+        try { Stop-Transcript | Out-Null } catch {}
+        $script:ToolkitTranscriptOn = $false
+    }
+}
+# <<< COMPONENT components/shared/Toolkit-Log.ps1
+
+# >>> COMPONENT components/SecureBoot-Common.ps1
+# ============================================================================
+# Component : SecureBoot-Common
+# Version   : 4.0.0
+# Requires  : Windows PowerShell 5.1, Set-StrictMode 2.0 safe
+# Depends on: components/shared/Toolkit-SafeHelpers.ps1, Toolkit-SessionGuards.ps1,
+#             Toolkit-Activity.ps1
+# Purpose   : Read-only helpers shared by every Secure Boot 2023 script (main and
+#             compat tracks, check and update): registry reads, OS and track
+#             detection, Secure Boot / firmware state, scheduled task state,
+#             BitLocker status (3 layers), UEFI db/KEK certificate inventory,
+#             Windows Configuration System (WinCS) query and error-code text.
+#             Nothing here changes the system.
+# Docs      : Registry keys: support.microsoft.com "Registry key updates for
+#             Secure Boot: Windows devices with IT-managed updates".
+#             Events: Microsoft KB5016061. WinCS: "Windows Configuration System
+#             (WinCS) APIs for Secure Boot".
+# ============================================================================
+Set-StrictMode -Version 2.0
+
+# Track settings. Each launcher sets $script:SbTrack ('Main' or 'Compat') before
+# calling Initialize-SbTrack.
+$script:SbTrack        = 'Main'
+$script:SbCheckScript  = 'Check-SecureBoot2023.cmd'
+$script:SbUpdateScript = 'Update-SecureBoot.cmd'
+$script:SbLegacyScript = 'legacy-bios\Check-LegacyBios-UefiReadiness.cmd'
+$script:SbMainMinBuild = 26200
+$script:ExitCode       = 0
+
+function Initialize-SbTrack {
+    param(
+        [Parameter(Mandatory = $true)]
+        [ValidateSet('Main', 'Compat')]
+        [string]$Track
+    )
+    $script:SbTrack = $Track
+    if ($Track -eq 'Main') {
+        $script:SbCheckScript  = 'Check-SecureBoot2023.cmd'
+        $script:SbUpdateScript = 'Update-SecureBoot.cmd'
+    } else {
+        $script:SbCheckScript  = 'Check-SecureBoot2023-Compat.cmd'
+        $script:SbUpdateScript = 'Update-SecureBoot-Compat.cmd'
+    }
+}
+
+function Set-SbProgress {
+    # Running indicator. State 1 (normal) moves the Toolkit-Activity percent, which
+    # drives the window-title heartbeat and the Windows Terminal taskbar. States 2
+    # (error) and 4 (warning) colour the taskbar directly at the end of a run.
+    param(
+        [int]$State,
+        [int]$Percent = 0
+    )
+    if ($State -eq 1) {
+        Write-ToolkitActivityStatus -Percent $Percent
+    } else {
+        Set-ToolkitTaskbarProgress -State $State -Percent $Percent
+    }
+}
+
+function Test-SbTrackMatchesOs {
+    # Returns $true when this script's track fits the running Windows build.
+    # Otherwise prints which script to run instead and sets exit code 11.
+    param(
+        [Parameter(Mandatory = $true)]
+        $OsInfo,
+        [Parameter(Mandatory = $true)]
+        [ValidateSet('Check', 'Update')]
+        [string]$Kind
+    )
+    $b = [int]$OsInfo.BuildNumber
+    $other = ''
+    if ($b -lt 10240) {
+        Write-Host ('[UNSUPPORTED OS] Build ' + $OsInfo.FullBuild + ' is older than Windows 10. Windows 10 (1507 or later) or Windows 11 is required.') -ForegroundColor Red
+        Set-SbProgress -State 2 -Percent 100
+        $script:ExitCode = 11
+        return $false
+    }
+    if ($script:SbTrack -eq 'Main' -and $b -lt $script:SbMainMinBuild) {
+        $other = if ($Kind -eq 'Check') { 'Check-SecureBoot2023-Compat.cmd' } else { 'Update-SecureBoot-Compat.cmd' }
+        Write-Host ('[WRONG SCRIPT] This script is for Windows 11 25H2 and newer (build ' + $script:SbMainMinBuild + '+).') -ForegroundColor Yellow
+    } elseif ($script:SbTrack -eq 'Compat' -and $b -ge $script:SbMainMinBuild) {
+        $other = if ($Kind -eq 'Check') { 'Check-SecureBoot2023.cmd' } else { 'Update-SecureBoot.cmd' }
+        Write-Host ('[WRONG SCRIPT] This script is for Windows 10 and Windows 11 24H2 and older (builds 10240-' + ($script:SbMainMinBuild - 1) + ').') -ForegroundColor Yellow
+    }
+    if ([string]::IsNullOrEmpty($other)) { return $true }
+    Write-Host ('               Detected: ' + $OsInfo.ProductName + ' ' + $OsInfo.Version + ' (build ' + $OsInfo.FullBuild + ').') -ForegroundColor White
+    Write-Host ('               Run ' + $other + ' from the same folder instead.') -ForegroundColor Cyan
+    Set-SbProgress -State 2 -Percent 100
+    $script:ExitCode = 11
+    return $false
+}
+
+function Write-SbLegacyBiosRedirect {
+    # Legacy BIOS / CSM: Secure Boot does not exist in this boot mode. Point to the
+    # separate read-only readiness script and use exit code 3.
+    Write-Host ''
+    Write-Host '============================================================================' -ForegroundColor Red
+    Write-Host ' LEGACY BIOS (CSM) BOOT MODE: Secure Boot is not available in this mode.' -ForegroundColor Red
+    Write-Host '============================================================================' -ForegroundColor Red
+    Write-Host ' Secure Boot 2023 certificates can only be installed after the PC boots in' -ForegroundColor White
+    Write-Host ' UEFI mode. Run the separate read-only readiness check first:' -ForegroundColor White
+    Write-Host ('   ' + $script:SbLegacyScript) -ForegroundColor Cyan
+    Write-Host ' It checks the boot disk (MBR or GPT), mbr2gpt validation, BitLocker and' -ForegroundColor Gray
+    Write-Host ' the Windows version, and lists the steps to switch to UEFI and Secure Boot.' -ForegroundColor Gray
+    Set-SbProgress -State 2 -Percent 100
+    $script:ExitCode = 3
+}
+
+function Get-RegValueSafe {
+    param(
+        [string]$Path,
+        [string]$Name
+    )
+    try {
+        $item = Get-ItemProperty -LiteralPath $Path -Name $Name -ErrorAction Stop
+        if ($null -ne $item -and ($item.PSObject.Properties.Name -contains $Name)) {
+            return $item.$Name
+        }
+    } catch { }
+    return $null
+}
+
+function ConvertTo-UInt32Safe {
+    param($Value)
+    if ($null -eq $Value) { return $null }
+    if ($Value -is [uint32]) { return $Value }
+    try {
+        return [BitConverter]::ToUInt32([BitConverter]::GetBytes([int]$Value), 0)
+    } catch {
+        try { return [uint32]$Value } catch { return $null }
+    }
+}
+
+function Format-AvailableUpdatesFlags {
+    param([uint32]$Mask)
+    $flags = New-Object System.Collections.Generic.List[string]
+    if (($Mask -band 0x0004) -ne 0) { $flags.Add('0x0004 KEK 2K CA 2023') }
+    if (($Mask -band 0x0040) -ne 0) { $flags.Add('0x0040 Windows UEFI CA 2023') }
+    if (($Mask -band 0x0100) -ne 0) { $flags.Add('0x0100 2023-signed boot manager') }
+    if (($Mask -band 0x0800) -ne 0) { $flags.Add('0x0800 Option ROM UEFI CA 2023') }
+    if (($Mask -band 0x1000) -ne 0) { $flags.Add('0x1000 Microsoft UEFI CA 2023') }
+    if (($Mask -band 0x4000) -ne 0) { $flags.Add('0x4000 only-if-2011-third-party-CA modifier') }
+    if (($Mask -band 0x0002) -ne 0) { $flags.Add('0x0002 DBX revocation update') }
+    if (($Mask -band 0x0080) -ne 0) { $flags.Add('0x0080 PCA 2011 revocation') }
+    if (($Mask -band 0x0200) -ne 0) { $flags.Add('0x0200 boot manager SVN update') }
+    if (($Mask -band 0x0400) -ne 0) { $flags.Add('0x0400 SBAT update') }
+    if ($flags.Count -eq 0) { return 'None' }
+    return ($flags -join ', ')
+}
+
+function Get-SecureBootErrorDescription {
+    param([string]$HexCode)
+    switch ($HexCode) {
+        '0x80070002' { return 'FILE NOT FOUND: Required payload missing from C:\Windows\System32\SecureBootUpdates. Install latest Cumulative Update.' }
+        '0x80070005' { return 'ACCESS DENIED: Firmware or Endpoint Security Tamper Protection blocked NVRAM/registry write access.' }
+        '0x80070013' { return 'WRITE PROTECTED: UEFI NVRAM variable storage is locked or read-only in firmware settings.' }
+        '0x80070057' { return 'INVALID PARAMETER: UEFI firmware rejected the signed update payload. Update OEM BIOS/UEFI firmware first.' }
+        '0x80070490' { return 'ELEMENT NOT FOUND: Required KEK or baseline Secure Boot variable is missing from firmware.' }
+        '0x800705B4' { return 'TIMEOUT: UEFI firmware servicing call timed out before completing.' }
+        '0xC0000022' { return 'STATUS_ACCESS_DENIED: Kernel/UEFI driver refused SetFirmwareEnvironmentVariable. Check BIOS lock or Tamper Protection.' }
+        '0xC00000BB' { return 'STATUS_NOT_SUPPORTED: UEFI firmware does not support runtime Secure Boot variable updates via OS.' }
+        '0xC000000D' { return 'STATUS_INVALID_PARAMETER: Firmware rejected the signature format. Install latest OEM BIOS/UEFI firmware first.' }
+        '0x800F081F' { return 'CBS_E_SOURCE_MISSING: Windows servicing payload files for 2023 CA are missing from WinSxS. Install latest Cumulative Update.' }
+        default      { return 'Not in this list: check Event Viewer > Windows Logs > System, source TPM-WMI (Event IDs 1032, 1795-1798, 1800-1803; see Microsoft KB5016061).' }
+    }
+}
+
+function Get-SbOsInfo {
+    $cv = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion'
+    $productName = [string](Get-RegValueSafe -Path $cv -Name 'ProductName')
+    $displayVer  = [string](Get-RegValueSafe -Path $cv -Name 'DisplayVersion')
+    $releaseId   = [string](Get-RegValueSafe -Path $cv -Name 'ReleaseId')
+    $buildStr    = [string](Get-RegValueSafe -Path $cv -Name 'CurrentBuildNumber')
+    $ubr         = Get-RegValueSafe -Path $cv -Name 'UBR'
+
+    $buildNum = 0
+    [void][int]::TryParse($buildStr, [ref]$buildNum)
+    if ($buildNum -le 0) {
+        try { $buildNum = [int][System.Environment]::OSVersion.Version.Build } catch { $buildNum = 0 }
+    }
+    $verLabel = if (-not [string]::IsNullOrEmpty($displayVer)) {
+        $displayVer
+    } elseif (-not [string]::IsNullOrEmpty($releaseId)) {
+        $releaseId
+    } elseif ($buildNum -eq 10240) {
+        '1507'
+    } else {
+        "Build $buildNum"
+    }
+    $osFamily = if ($buildNum -ge 22000) { 'Windows 11' } elseif ($buildNum -ge 10240) { 'Windows 10' } else { 'Windows (Legacy)' }
+    if ($buildNum -ge 22000 -and $productName -match '^Windows 10\b') {
+        $productName = $productName -replace '^Windows 10\b', 'Windows 11'
+    }
+    if ([string]::IsNullOrEmpty($productName)) { $productName = $osFamily }
+
+    return New-Object PSObject -Property @{
+        ProductName = $productName
+        Version     = $verLabel
+        BuildNumber = $buildNum
+        FullBuild   = if ($null -ne $ubr) { "$buildNum.$ubr" } else { "$buildNum" }
+        Arch        = if ($env:PROCESSOR_ARCHITECTURE) { $env:PROCESSOR_ARCHITECTURE } else { 'Unknown' }
+        IsWin11     = ($buildNum -ge 22000)
+    }
+}
+
+function Get-SecureBootStateSafe {
+    # Firmware type first: HKLM\SYSTEM\CurrentControlSet\Control\PEFirmwareType is 1 for
+    # Legacy BIOS and 2 for UEFI. On Legacy BIOS the SecureBoot\State key can still exist
+    # with UEFISecureBootEnabled = 0, so it must not be read as "UEFI, Secure Boot off".
+    $peFw = Get-RegValueSafe -Path 'HKLM:\SYSTEM\CurrentControlSet\Control' -Name 'PEFirmwareType'
+    if ($null -ne $peFw -and [int]$peFw -eq 1) {
+        return New-Object PSObject -Property @{ Supported = $false; Enabled = $false; Source = 'PEFirmwareType=1 (Legacy BIOS)' }
+    }
+
+    # Layer 1: SecureBoot PowerShell module
+    try {
+        $enabled = Confirm-SecureBootUEFI -ErrorAction Stop
+        return New-Object PSObject -Property @{ Supported = $true; Enabled = [bool]$enabled; Source = 'Confirm-SecureBootUEFI' }
+    } catch { }
+
+    # Layer 2: SecureBoot\State registry value, then PEFirmwareType = 2 (UEFI)
+    $sbRegVal = Get-RegValueSafe -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\SecureBoot\State' -Name 'UEFISecureBootEnabled'
+    if ($null -ne $sbRegVal) {
+        return New-Object PSObject -Property @{ Supported = $true; Enabled = ([int]$sbRegVal -eq 1); Source = 'Registry UEFISecureBootEnabled' }
+    }
+    if ($null -ne $peFw -and [int]$peFw -eq 2) {
+        return New-Object PSObject -Property @{ Supported = $true; Enabled = $false; Source = 'PEFirmwareType=2 (UEFI)' }
+    }
+    return New-Object PSObject -Property @{ Supported = $false; Enabled = $false; Source = 'Not UEFI or not detectable' }
+}
+
+function Get-SecureBootTaskSafe {
+    # Layer 1: ScheduledTasks PowerShell module
+    try {
+        $t = Get-ScheduledTask -TaskPath '\Microsoft\Windows\PI\' -TaskName 'Secure-Boot-Update' -ErrorAction Stop
+        if ($null -ne $t) {
+            $st = [string]$t.State
+            return New-Object PSObject -Property @{ Exists = $true; Disabled = ($st -eq 'Disabled'); State = $st; Source = 'ScheduledTasks' }
+        }
+    } catch { }
+
+    # Layer 2: Native schtasks.exe CLI fallback (older/minimal Windows 10 builds)
+    try {
+        $schExe = Join-Path ([Environment]::SystemDirectory) 'schtasks.exe'
+        if (Test-Path -LiteralPath $schExe) {
+            $q = Invoke-ToolkitNativeCommand -FilePath $schExe -Arguments @('/query', '/tn', '\Microsoft\Windows\PI\Secure-Boot-Update', '/fo', 'LIST')
+            $out = (@($q.Output) -join "`n")
+            if ($q.ExitCode -eq 0) {
+                $isDis = ($out -match '(?im)^\s*(Status|Scheduled Task State)\s*:\s*Disabled\b')
+                $st = if ($isDis) { 'Disabled (schtasks)' } else { 'Present (schtasks)' }
+                return New-Object PSObject -Property @{ Exists = $true; Disabled = $isDis; State = $st; Source = 'schtasks' }
+            }
+        }
+    } catch { }
+
+    return New-Object PSObject -Property @{ Exists = $false; Disabled = $false; State = 'NotFound'; Source = 'None' }
+}
+
+function New-BitLockerResult {
+    param(
+        [bool]$Active,
+        [string]$State,
+        [string]$Detail,
+        $HasRecoveryPassword,
+        [string]$Source
+    )
+    return New-Object PSObject -Property @{
+        Active              = $Active
+        State               = $State
+        Detail              = $Detail
+        HasRecoveryPassword = $HasRecoveryPassword
+        Source              = $Source
+    }
+}
+
+function Get-BitLockerStatusFromModule {
+    param([string]$Drive)
+    try {
+        Import-Module BitLocker -DisableNameChecking -Verbose:$false -WarningAction SilentlyContinue -ErrorAction Stop
+        $vol = Get-BitLockerVolume -MountPoint $Drive -ErrorAction Stop
+        if ($null -eq $vol) { return $null }
+
+        $protStr = [string]$vol.ProtectionStatus
+        $active  = ($protStr -eq 'On' -or $protStr -eq '1')
+        $state   = if ($active) { 'On' } else { 'OffOrSuspended' }
+        $detail  = ([string]$vol.VolumeStatus) + ' / Protection: ' + $protStr
+        $hasRec  = $null
+        if ($vol.PSObject.Properties.Name -contains 'KeyProtector') {
+            $kps = @($vol.KeyProtector)
+            $hasRec = (@($kps | Where-Object { $null -ne $_ -and ($_.PSObject.Properties.Name -contains 'KeyProtectorType') -and ([string]$_.KeyProtectorType) -eq 'RecoveryPassword' }).Count -gt 0)
+        }
+        return (New-BitLockerResult -Active $active -State $state -Detail $detail -HasRecoveryPassword $hasRec -Source 'BitLockerModule')
+    } catch {
+        return $null
+    }
+}
+
+function Get-BitLockerStatusFromCim {
+    param([string]$Drive)
+    try {
+        $filter = "DriveLetter='" + $Drive.Replace("'", "''") + "'"
+        $encVol = @(Get-CimInstance -Namespace 'root\CIMV2\Security\MicrosoftVolumeEncryption' -ClassName 'Win32_EncryptableVolume' -Filter $filter -ErrorAction Stop) | Select-Object -First 1
+        if ($null -eq $encVol) { return $null }
+
+        $psCode = 2
+        try {
+            $psRes = Invoke-CimMethod -InputObject $encVol -MethodName 'GetProtectionStatus' -ErrorAction Stop
+            if ($null -ne $psRes -and ($psRes.PSObject.Properties.Name -contains 'ReturnValue') -and $psRes.ReturnValue -eq 0 -and ($psRes.PSObject.Properties.Name -contains 'ProtectionStatus')) {
+                $psCode = [int]$psRes.ProtectionStatus
+            }
+        } catch {
+            if ($encVol.PSObject.Properties.Name -contains 'ProtectionStatus') {
+                $psCode = [int]$encVol.ProtectionStatus
+            }
+        }
+
+        $csCode = -1
+        try {
+            $csRes = Invoke-CimMethod -InputObject $encVol -MethodName 'GetConversionStatus' -ErrorAction Stop
+            if ($null -ne $csRes -and ($csRes.PSObject.Properties.Name -contains 'ReturnValue') -and $csRes.ReturnValue -eq 0 -and ($csRes.PSObject.Properties.Name -contains 'ConversionStatus')) {
+                $csCode = [int]$csRes.ConversionStatus
+            }
+        } catch { }
+
+        $csText = switch ($csCode) {
+            0 { 'FullyDecrypted' }
+            1 { 'FullyEncrypted' }
+            2 { 'EncryptionInProgress' }
+            3 { 'DecryptionInProgress' }
+            4 { 'EncryptionPaused' }
+            5 { 'DecryptionPaused' }
+            default { 'VolumeStateUnknown' }
+        }
+
+        $hasRec = $null
+        try {
+            $kpRes = Invoke-CimMethod -InputObject $encVol -MethodName 'GetKeyProtectors' -Arguments @{ KeyProtectorType = [uint32]3 } -ErrorAction Stop
+            if ($null -ne $kpRes -and ($kpRes.PSObject.Properties.Name -contains 'ReturnValue') -and $kpRes.ReturnValue -eq 0 -and ($kpRes.PSObject.Properties.Name -contains 'VolumeKeyProtectorID')) {
+                $ids = @($kpRes.VolumeKeyProtectorID | Where-Object { -not [string]::IsNullOrEmpty($_) })
+                $hasRec = ($ids.Count -gt 0)
+            }
+        } catch { }
+
+        if ($psCode -eq 1) {
+            return (New-BitLockerResult -Active $true -State 'On' -Detail "$csText / Protection: On (Win32_EncryptableVolume)" -HasRecoveryPassword $hasRec -Source 'Win32_EncryptableVolume')
+        }
+        if ($psCode -eq 0) {
+            return (New-BitLockerResult -Active $false -State 'OffOrSuspended' -Detail "$csText / Protection: Off or Suspended (Win32_EncryptableVolume)" -HasRecoveryPassword $hasRec -Source 'Win32_EncryptableVolume')
+        }
+        return (New-BitLockerResult -Active $false -State 'Unknown' -Detail "$csText / Protection: Unknown (Win32_EncryptableVolume)" -HasRecoveryPassword $hasRec -Source 'Win32_EncryptableVolume')
+    } catch {
+        return $null
+    }
+}
+
+function Get-BitLockerStatusFromManageBde {
+    param([string]$Drive)
+    try {
+        $bdeExe = Join-Path ([Environment]::SystemDirectory) 'manage-bde.exe'
+        if (-not (Test-Path -LiteralPath $bdeExe)) { return $null }
+        $bde = (@((Invoke-ToolkitNativeCommand -FilePath $bdeExe -Arguments @('-status', $Drive)).Output) -join "`n")
+        if ($bde -match 'Protection On') {
+            return (New-BitLockerResult -Active $true -State 'On' -Detail 'Protection On (manage-bde)' -HasRecoveryPassword $null -Source 'manage-bde')
+        }
+        if ($bde -match 'Protection Off') {
+            return (New-BitLockerResult -Active $false -State 'OffOrSuspended' -Detail 'Protection Off/Suspended (manage-bde)' -HasRecoveryPassword $null -Source 'manage-bde')
+        }
+        return (New-BitLockerResult -Active $false -State 'Unknown' -Detail 'Unrecognized manage-bde output (localized or restricted)' -HasRecoveryPassword $null -Source 'manage-bde')
+    } catch {
+        return $null
+    }
+}
+
+function Get-SbBitLockerStatus {
+    param([string]$Drive)
+    $res = Get-BitLockerStatusFromModule -Drive $Drive
+    if ($null -ne $res) { return $res }
+
+    $res = Get-BitLockerStatusFromCim -Drive $Drive
+    if ($null -ne $res) { return $res }
+
+    $res = Get-BitLockerStatusFromManageBde -Drive $Drive
+    if ($null -ne $res) { return $res }
+
+    return (New-BitLockerResult -Active $false -State 'Unknown' -Detail 'Unable to query encryption state' -HasRecoveryPassword $null -Source 'None')
+}
+
+function Get-UefiCertInventory {
+    $inv = New-Object PSObject -Property @{
+        DbError       = $null
+        Has2011       = $false
+        Has2023       = $false
+        Has3p2011     = $false
+        Has3p2023     = $false
+        HasOptRom2023 = $false
+        KekQueried    = $false
+        Kek2011       = $false
+        Kek2023       = $false
+        Needs3p2023   = $false
+    }
+
+    try {
+        $dbVar = Get-SecureBootUEFI -Name db -ErrorAction Stop
+        if ($null -eq $dbVar -or $null -eq $dbVar.Bytes -or $dbVar.Bytes.Length -eq 0) {
+            throw 'UEFI db variable returned empty data'
+        }
+        $dbText = [System.Text.Encoding]::ASCII.GetString($dbVar.Bytes) + ' ' + [System.Text.Encoding]::Unicode.GetString($dbVar.Bytes)
+        $inv.Has2011       = ($dbText -match 'Microsoft Windows Production PCA 2011')
+        $inv.Has2023       = ($dbText -match 'Windows UEFI CA 2023')
+        $inv.Has3p2011     = ($dbText -match 'Microsoft Corporation UEFI CA 2011')
+        $inv.Has3p2023     = ($dbText -match 'Microsoft UEFI CA 2023')
+        $inv.HasOptRom2023 = ($dbText -match 'Microsoft Option ROM UEFI CA 2023')
+        $inv.Needs3p2023   = ($inv.Has3p2011 -and (-not $inv.Has3p2023 -or -not $inv.HasOptRom2023))
+    } catch {
+        $inv.DbError = $_.Exception.Message
+        return $inv
+    }
+
+    try {
+        $kekVar = Get-SecureBootUEFI -Name KEK -ErrorAction Stop
+        if ($null -ne $kekVar -and $null -ne $kekVar.Bytes -and $kekVar.Bytes.Length -gt 0) {
+            $kekText = [System.Text.Encoding]::ASCII.GetString($kekVar.Bytes) + ' ' + [System.Text.Encoding]::Unicode.GetString($kekVar.Bytes)
+            $inv.KekQueried = $true
+            $inv.Kek2011    = ($kekText -match 'Microsoft Corporation KEK CA 2011')
+            $inv.Kek2023    = ($kekText -match 'Microsoft Corporation KEK 2K CA 2023')
+        }
+    } catch { }
+
+    return $inv
+}
+
+
+function Get-WinCsSecureBootStatus {
+    # Windows Configuration System (WinCS) command line, documented by Microsoft for
+    # Windows 10 1607/21H2/22H2 and Windows 11 23H2/24H2/25H2 (Oct 2025 updates or later).
+    # Key F33E0C8E002 = Feature_AllKeysAndBootMgrByWinCS enabled, F33E0C8E001 = disabled.
+    # Query only: this script never runs /apply.
+    $winCsExe = Join-Path ([Environment]::SystemDirectory) 'WinCsFlags.exe'
+    if (-not (Test-Path -LiteralPath $winCsExe)) {
+        return New-Object PSObject -Property @{ Available = $false; Summary = 'WinCsFlags.exe not present (install current cumulative updates)' }
+    }
+    $res = Invoke-ToolkitNativeCommand -FilePath $winCsExe -Arguments @('/query', '--key', 'F33E0C8E002')
+    $text = (@($res.Output) -join "`n")
+    $current = ''
+    $m = [regex]::Match($text, '(?im)^\s*Current Configuration\s*:?\s*(\S+)')
+    if ($m.Success) { $current = $m.Groups[1].Value }
+    if ($res.ExitCode -ne 0) {
+        return New-Object PSObject -Property @{ Available = $true; Summary = ('present, query returned exit code ' + $res.ExitCode) }
+    }
+    if ($current -match 'F33E0C8E002') {
+        return New-Object PSObject -Property @{ Available = $true; Summary = 'Feature_AllKeysAndBootMgrByWinCS ENABLED (F33E0C8E002)' }
+    }
+    if ($current -match 'F33E0C8E001') {
+        return New-Object PSObject -Property @{ Available = $true; Summary = 'Feature_AllKeysAndBootMgrByWinCS disabled (F33E0C8E001, default)' }
+    }
+    $short = ($text -replace '\s+', ' ').Trim()
+    if ($short.Length -gt 90) { $short = $short.Substring(0, 87) + '...' }
+    return New-Object PSObject -Property @{ Available = $true; Summary = ('present (' + $short + ')') }
+}
+
+function Get-SbFirmwareInfo {
+    # OEM firmware version and date: Win32_BIOS, then HARDWARE\DESCRIPTION\System\BIOS.
+    $ver = ''
+    $date = ''
+    try {
+        $bios = @(Get-CimInstance -ClassName 'Win32_BIOS' -ErrorAction Stop) | Select-Object -First 1
+        if ($null -ne $bios) {
+            $ver = [string](Get-ToolkitSafeProperty -InputObject $bios -PropertyName 'SMBIOSBIOSVersion' -DefaultValue '')
+            $rd = Get-ToolkitSafeProperty -InputObject $bios -PropertyName 'ReleaseDate' -DefaultValue $null
+            if ($null -ne $rd) { try { $date = ([datetime]$rd).ToString('yyyy-MM-dd') } catch { } }
+        }
+    } catch { }
+    if ([string]::IsNullOrEmpty($ver)) {
+        $ver  = [string](Get-RegValueSafe -Path 'HKLM:\HARDWARE\DESCRIPTION\System\BIOS' -Name 'BIOSVersion')
+        $date = [string](Get-RegValueSafe -Path 'HKLM:\HARDWARE\DESCRIPTION\System\BIOS' -Name 'BIOSReleaseDate')
+    }
+    return New-Object PSObject -Property @{ Version = $ver; Date = $date }
+}
+
+function Write-SbBanner {
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$Title,
+        [Parameter(Mandatory = $true)]
+        $OsInfo
+    )
+    Write-Host '============================================================================' -ForegroundColor Cyan
+    Write-Host (' ' + $Title + ' v' + $env:TOOL_VERSION) -ForegroundColor Cyan
+    Write-Host '============================================================================' -ForegroundColor Cyan
+    Write-Host ('  OS / Build : ' + $OsInfo.ProductName + ' ' + $OsInfo.Version + ' (build ' + $OsInfo.FullBuild + ', ' + $OsInfo.Arch + ')') -ForegroundColor Gray
+    Write-Host ('  PowerShell : ' + $PSVersionTable.PSVersion.ToString() + ' | Console: ' + $(if ($env:WT_SESSION) { 'Windows Terminal' } else { 'Console Host' })) -ForegroundColor DarkGray
+    if (-not [string]::IsNullOrWhiteSpace($env:LOG_FILE)) {
+        Write-Host ('  Log file   : ' + $env:LOG_FILE) -ForegroundColor DarkGray
+    }
+    Write-Host ''
+}
+# <<< COMPONENT components/SecureBoot-Common.ps1
+
+# >>> COMPONENT components/LegacyBios-Readiness.ps1
+# ============================================================================
+# Component : LegacyBios-Readiness
+# Version   : 4.0.0
+# Requires  : Windows PowerShell 5.1, Set-StrictMode 2.0 safe
+# Depends on: SecureBoot-Common.ps1, components/shared/Toolkit-SafeHelpers.ps1,
+#             Toolkit-Activity.ps1 (Invoke-ToolkitProcessWithActivity)
+# Purpose   : Read-only check for PCs that boot in Legacy BIOS (CSM) mode.
+#             Secure Boot needs UEFI boot, and UEFI boot needs a GPT system
+#             disk. This checks the firmware boot mode, Windows version, system
+#             disk layout, runs "mbr2gpt /validate /allowFullOS" (validation
+#             only, no conversion) and BitLocker, then lists the steps.
+#             Nothing here changes the disk, the firmware or BitLocker.
+# Docs      : learn.microsoft.com/windows/deployment/mbr-to-gpt
+# Exit codes: 0 ready to convert, or already UEFI
+#             1 error while checking
+#             2 blocker found (mbr2gpt validation failed or not available)
+# ============================================================================
+Set-StrictMode -Version 2.0
+
+# MBR2GPT ships with Windows 10 1703 (build 15063) and later.
+$script:LbMbr2GptMinBuild = 15063
+
+function Get-LbSystemDiskInfo {
+    # System disk = disk that holds the Windows partition. MBR type 5 and 15
+    # are extended partitions, which mbr2gpt cannot convert.
+    $letter = ([string]$env:SystemDrive).TrimEnd(':')
+    $part = Get-Partition -DriveLetter $letter -ErrorAction Stop
+    $disk = Get-Disk -Number $part.DiskNumber -ErrorAction Stop
+    $parts = @(Get-Partition -DiskNumber $part.DiskNumber -ErrorAction Stop)
+    $extended = 0
+    $primary = 0
+    foreach ($p in $parts) {
+        $mbrType = Get-ToolkitSafeProperty -InputObject $p -PropertyName 'MbrType'
+        $type = [string](Get-ToolkitSafeProperty -InputObject $p -PropertyName 'Type' -DefaultValue '')
+        if ($type -match 'Extended|Logical' -or ($null -ne $mbrType -and ([int]$mbrType -eq 5 -or [int]$mbrType -eq 15))) { $extended++ } else { $primary++ }
+    }
+    # PartitionStyle is shown as text (MBR / GPT / RAW); the raw CIM value is 1 / 2 / 0.
+    $style = [string]$disk.PartitionStyle
+    switch ($style) { '0' { $style = 'RAW' } '1' { $style = 'MBR' } '2' { $style = 'GPT' } }
+    return New-Object PSObject -Property @{
+        DiskNumber     = [int]$part.DiskNumber
+        PartitionStyle = $style
+        FriendlyName   = [string]$disk.FriendlyName
+        SizeGB         = [Math]::Round(([double]$disk.Size / 1GB), 1)
+        PartitionCount = $parts.Count
+        PrimaryCount   = $primary
+        ExtendedCount  = $extended
+    }
+}
+
+function Get-LbMbr2GptResultText {
+    param([int]$Code)
+    switch ($Code) {
+        0 { return 'validation passed' }
+        1 { return 'canceled by the user' }
+        2 { return 'internal error' }
+        3 { return 'initialization error' }
+        4 { return 'invalid command-line parameters' }
+        5 { return 'error reading the geometry and layout of the disk' }
+        6 { return 'one or more volumes on the disk is encrypted' }
+        7 { return 'the disk geometry and layout do not meet the requirements' }
+        default { return ('return code ' + $Code) }
+    }
+}
+
+function Invoke-LbMbr2GptValidate {
+    param([int]$DiskNumber)
+    $exe = Join-Path $env:SystemRoot 'System32\mbr2gpt.exe'
+    if (-not (Test-Path -LiteralPath $exe)) {
+        return New-Object PSObject -Property @{ Ran = $false; ExitCode = -1; LogDir = ''; Detail = 'mbr2gpt.exe not found in System32' }
+    }
+    # /logs: the directory must already exist (it is not created by mbr2gpt).
+    $base = Split-Path -Parent ([string]$env:LOG_FILE)
+    if ([string]::IsNullOrWhiteSpace($base)) { $base = Join-Path $env:TEMP 'SecureBoot2023-Logs' }
+    $logDir = Join-Path $base ('mbr2gpt-' + (Get-Date).ToString('yyyyMMdd-HHmmss'))
+    try { New-Item -ItemType Directory -Path $logDir -Force -ErrorAction Stop | Out-Null } catch { $logDir = '' }
+    $argList = @('/validate', ('/disk:' + $DiskNumber), '/allowFullOS')
+    if ($logDir) { $argList += ('/logs:"' + $logDir + '"') }
+    $r = Invoke-ToolkitProcessWithActivity -FilePath $exe -ArgumentList ($argList -join ' ') -Label 'mbr2gpt /validate (read-only)'
+    return New-Object PSObject -Property @{ Ran = $true; ExitCode = [int]$r.ExitCode; LogDir = $logDir; Detail = (Get-LbMbr2GptResultText -Code ([int]$r.ExitCode)) }
+}
+
+function Write-LbSteps {
+    param(
+        [bool]$NeedsConvert,
+        [bool]$BitLockerOn
+    )
+    Write-Host ''
+    Write-Host '----------------------------------------------------------------------------' -ForegroundColor Cyan
+    Write-Host ' STEPS TO SWITCH THIS PC TO UEFI AND SECURE BOOT (do them yourself, in order)' -ForegroundColor Cyan
+    Write-Host '----------------------------------------------------------------------------' -ForegroundColor Cyan
+    $n = 1
+    Write-Host (' ' + $n + '. Back up your files, or take a full disk image.') -ForegroundColor White; $n++
+    Write-Host ('    Check the PC firmware setup has a UEFI boot option (often "Boot mode" or "CSM").') -ForegroundColor Gray
+    if ($BitLockerOn) {
+        Write-Host (' ' + $n + '. Save the BitLocker recovery key, then suspend BitLocker:') -ForegroundColor White; $n++
+        Write-Host ('      manage-bde -protectors -disable ' + $env:SystemDrive) -ForegroundColor Cyan
+    }
+    if ($NeedsConvert) {
+        Write-Host (' ' + $n + '. Convert the system disk to GPT from an elevated Command Prompt:') -ForegroundColor White; $n++
+        Write-Host '      mbr2gpt /convert /allowFullOS' -ForegroundColor Cyan
+        Write-Host '    This cannot be undone. After it, the disk only boots in UEFI mode.' -ForegroundColor Yellow
+    }
+    Write-Host (' ' + $n + '. Restart into firmware setup, set the boot mode to UEFI and turn CSM off.') -ForegroundColor White; $n++
+    Write-Host (' ' + $n + '. Turn Secure Boot on in firmware setup (restore factory keys if offered), save and exit.') -ForegroundColor White; $n++
+    if ($BitLockerOn) {
+        Write-Host (' ' + $n + '. In Windows, delete and recreate the BitLocker protectors, as Microsoft') -ForegroundColor White; $n++
+        Write-Host '    documents for disks converted with mbr2gpt, then resume BitLocker.' -ForegroundColor White
+    }
+    Write-Host (' ' + $n + '. Run ..\' + $script:SbCheckScript + ' (or the -Compat version on Windows 10)') -ForegroundColor White
+    Write-Host '    to check the Secure Boot 2023 certificates.' -ForegroundColor White
+}
+
+function Invoke-LegacyBiosReadiness {
+    $os = Get-SbOsInfo
+    Write-SbBanner -Title 'Legacy BIOS to UEFI Readiness Check (read-only)' -OsInfo $os
+
+    # [1/4] Firmware boot mode
+    Set-ToolkitActivityStep -Step 1 -Label 'Firmware boot mode' -Percent 10
+    $peFw = Get-RegValueSafe -Path 'HKLM:\SYSTEM\CurrentControlSet\Control' -Name 'PEFirmwareType'
+    if ($null -ne $peFw -and [int]$peFw -eq 2) {
+        Write-Host '[1/4] Boot mode           : UEFI. This PC does not need this check.' -ForegroundColor Green
+        $chk = if ([int]$os.BuildNumber -ge $script:SbMainMinBuild) { 'Check-SecureBoot2023.cmd' } else { 'Check-SecureBoot2023-Compat.cmd' }
+        Write-Host ('      Run ..\' + $chk + ' to check Secure Boot and the 2023 certificates.') -ForegroundColor Cyan
+        $script:ExitCode = 0
+        return
+    }
+    if ($null -eq $peFw) {
+        Write-Host '[1/4] Boot mode           : unknown (PEFirmwareType not readable)' -ForegroundColor Yellow
+    } else {
+        Write-Host '[1/4] Boot mode           : Legacy BIOS (CSM). Secure Boot is not available.' -ForegroundColor Yellow
+    }
+
+    # [2/4] Windows version
+    Set-ToolkitActivityStep -Step 2 -Label 'Windows version' -Percent 25
+    if ([int]$os.BuildNumber -lt $script:LbMbr2GptMinBuild) {
+        Write-Host ('[2/4] Windows version     : build ' + $os.FullBuild + ' is older than Windows 10 1703. mbr2gpt is not included.') -ForegroundColor Red
+        Write-Host '      Update Windows first. Microsoft does not support converting Windows 7 or 8.x system disks.' -ForegroundColor Yellow
+        $script:ExitCode = 2
+        return
+    }
+    Write-Host ('[2/4] Windows version     : ' + $os.ProductName + ' ' + $os.Version + ' (build ' + $os.FullBuild + '), mbr2gpt available') -ForegroundColor Green
+
+    # [3/4] System disk and mbr2gpt validation
+    Set-ToolkitActivityStep -Step 3 -Label 'System disk layout and mbr2gpt validation' -Percent 40
+    $disk = Get-LbSystemDiskInfo
+    Write-Host ('[3/4] System disk         : disk ' + $disk.DiskNumber + ', ' + $disk.FriendlyName + ', ' + $disk.SizeGB + ' GB, ' + $disk.PartitionStyle + ', ' + $disk.PartitionCount + ' partitions')
+    $needsConvert = ($disk.PartitionStyle -eq 'MBR')
+    $blocker = $false
+    if ($disk.PartitionStyle -eq 'GPT') {
+        Write-Host '      The disk is already GPT. Only the firmware boot mode needs to change.' -ForegroundColor Green
+    } elseif ($needsConvert) {
+        if ($disk.ExtendedCount -gt 0) {
+            Write-Host '      Extended / logical partitions found. mbr2gpt cannot convert this disk.' -ForegroundColor Red
+            $blocker = $true
+        }
+        if ($disk.PrimaryCount -gt 3) {
+            Write-Host ('      ' + $disk.PrimaryCount + ' primary partitions. mbr2gpt allows at most 3.') -ForegroundColor Red
+            $blocker = $true
+        }
+        $v = Invoke-LbMbr2GptValidate -DiskNumber $disk.DiskNumber
+        if (-not $v.Ran) {
+            Write-Host ('      mbr2gpt validation : not run (' + $v.Detail + ')') -ForegroundColor Red
+            $blocker = $true
+        } elseif ($v.ExitCode -eq 0) {
+            Write-Host '      mbr2gpt validation : PASSED (no changes made)' -ForegroundColor Green
+        } else {
+            Write-Host ('      mbr2gpt validation : FAILED, ' + $v.Detail) -ForegroundColor Red
+            $blocker = $true
+        }
+        if ($v.LogDir) {
+            Write-Host ('      mbr2gpt logs       : ' + $v.LogDir + ' (setupact.log and setuperr.log have the details)') -ForegroundColor DarkGray
+        }
+    } else {
+        Write-Host ('      Partition style "' + $disk.PartitionStyle + '" is not MBR or GPT.') -ForegroundColor Red
+        $blocker = $true
+    }
+
+    # [4/4] BitLocker
+    Set-ToolkitActivityStep -Step 4 -Label 'BitLocker' -Percent 85
+    $bl = Get-SbBitLockerStatus -Drive $env:SystemDrive
+    Write-Host ('[4/4] BitLocker (' + $env:SystemDrive + ')    : ' + $bl.Detail) -ForegroundColor $(if ($bl.Active) { 'Yellow' } else { 'Green' })
+
+    Write-LbSteps -NeedsConvert $needsConvert -BitLockerOn ([bool]$bl.Active)
+    Write-Host ''
+    if ($blocker) {
+        Write-Host ' RESULT: NOT READY. Fix the items in red, then run this check again.' -ForegroundColor Red
+        Set-ToolkitTaskbarProgress -State 2 -Percent 100
+        $script:ExitCode = 2
+    } else {
+        Write-Host ' RESULT: READY. Follow the steps above. This check changed nothing.' -ForegroundColor Green
+        $script:ExitCode = 0
+    }
+}
+# <<< COMPONENT components/LegacyBios-Readiness.ps1
+
+# >>> COMPONENT components/SecureBoot-Entry.ps1
+# ============================================================================
+# Component : SecureBoot-Entry
+# Version   : 4.0.0
+# Requires  : Windows PowerShell 5.1, Set-StrictMode 2.0 safe
+# Depends on: every other component embedded in the launcher
+# Purpose   : One entry point for all four Secure Boot launchers. It sets the
+#             track, opens the log, applies the session guards, starts the
+#             running indicator, checks free memory, runs the audit or the
+#             enrollment, and always restores the console in a finally block.
+#               Invoke-SbTool -Track Main|Compat -Kind Check|Update|Legacy
+# Exit code : returned in $global:TOOLKIT_EXIT_CODE for the launcher.
+# ============================================================================
+Set-StrictMode -Version 2.0
+
+function Invoke-SbTool {
+    param(
+        [Parameter(Mandatory = $true)]
+        [ValidateSet('Main', 'Compat')]
+        [string]$Track,
+        [Parameter(Mandatory = $true)]
+        [ValidateSet('Check', 'Update', 'Legacy')]
+        [string]$Kind
+    )
+    $global:ProgressPreference = 'SilentlyContinue'
+    $VerbosePreference = 'SilentlyContinue'
+    Initialize-SbTrack -Track $Track
+    $nonInteractive = ($env:TOOLKIT_NONINTERACTIVE -eq '1')
+    $prefix = switch ($Kind) { 'Check' { 'SecureBoot2023-Check' } 'Update' { 'SecureBoot2023-Update' } default { 'LegacyBios-UefiReadiness' } }
+    $env:LOG_FILE = [string](Initialize-ToolkitLog -PreferredDir $env:SCRIPT_DIR -Prefix $prefix -FallbackFolderName 'SecureBoot2023-Logs')
+    $result = 'Completed'
+    try {
+        $null = Enter-ToolkitSessionGuards -AllowScroll ($env:TOOLKIT_ALLOW_SCROLL -eq '1') -NonInteractive $nonInteractive
+        $activityName = switch ($Kind) { 'Check' { 'Secure Boot 2023 audit' } 'Update' { 'Secure Boot 2023 enrollment' } default { 'Legacy BIOS to UEFI readiness check' } }
+        $steps = if ($Kind -eq 'Legacy') { 4 } else { 0 }
+        Start-ToolkitActivity -Name $activityName -TotalSteps $steps
+        $null = Test-ToolkitFreeMemory -MinimumMB 256 -RecommendedMB 512 -Purpose $activityName
+        switch ($Kind) {
+            'Check'  { Invoke-SecureBootAudit }
+            'Update' { Invoke-SecureBootEnrollment }
+            default  { Invoke-LegacyBiosReadiness }
+        }
+        if ($script:ExitCode -eq 6) { $result = 'Cancelled' }
+        elseif ($script:ExitCode -eq 1) { $result = 'Failed' }
+    } catch {
+        Write-Host ('[ERROR] ' + $_.Exception.Message) -ForegroundColor Red
+        $script:ExitCode = 1
+        $result = 'Failed'
+    } finally {
+        Stop-ToolkitActivity -Result $result
+        Stop-ToolkitLog -ExitCode $script:ExitCode
+        Exit-ToolkitSessionGuards
+        if (-not $nonInteractive) {
+            Wait-ToolkitExitKey -PausedFlagPath $env:TOOLKIT_PAUSED_FLAG
+        }
+    }
+    $global:TOOLKIT_EXIT_CODE = $script:ExitCode
+}
+# <<< COMPONENT components/SecureBoot-Entry.ps1
+
+Invoke-SbTool -Track 'Main' -Kind 'Legacy'

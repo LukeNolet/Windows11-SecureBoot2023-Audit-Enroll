@@ -1,38 +1,39 @@
-# Runtime logs and diagnostic exports
-*.log
-*.evtx
-*.dmp
-*.csv
-*.etl
-*.cab
-
-# Temporary and backup artifacts
-*.tmp
-*.temp
-*.bak
-*.swp
-*~
-Thumbs.db
-Desktop.ini
-.DS_Store
 
 # Capture and build scratch directories
-/logs/
-/output/
-/dist/
-
 # Local scratch, screenshots, and handoff notes (do not commit)
-/public/
-/screenshots/
-*handoff*
-*handover*
-*instructions*.txt
-*instructions*.md
-*.png
-*.jpg
-*.jpeg
-*.gif
-*.webp
+# Runtime logs and diagnostic exports
+# Temporary and backup artifacts
+*.bak
 *.bmp
+*.cab
+*.csv
+*.dmp
+*.etl
+*.evtx
+*.gif
+*.jpeg
+*.jpg
+*.log
+*.png
+*.swp
+*.temp
 *.tif
 *.tiff
+*.tmp
+*.webp
+*handoff*
+*handover*
+*instructions*.md
+*instructions*.txt
+*~
+.DS_Store
+/dist/
+/logs/
+/output/
+/public/
+/screenshots/
+Desktop.ini
+Thumbs.db
+dist/
+node_modules/
+package-lock.json

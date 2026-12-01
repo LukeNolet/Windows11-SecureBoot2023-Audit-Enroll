@@ -58,7 +58,7 @@ export function GateSimulatorView() {
       <div className="flex flex-col gap-1">
         <h1 className="text-2xl font-bold tracking-tight text-slate-900">Pre-Flight Gate Simulator</h1>
         <p className="text-sm text-slate-600">
-          Dry-run the v3.1.0 enrollment orchestrator across hardware, power, and BitLocker conditions to verify exit codes and confirm when BitLocker remains untouched.
+          Dry-run the v4.0.0 enrollment orchestrator across hardware, power, and BitLocker conditions to verify exit codes and confirm when BitLocker remains untouched.
         </p>
       </div>
 

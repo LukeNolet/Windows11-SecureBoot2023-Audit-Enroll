@@ -24,7 +24,7 @@ const SCRIPT_ALLOWLIST: readonly ScriptEntry[] = [
   {
     id: 'check-main',
     fileName: 'Check-SecureBoot2023.cmd',
-    relPath: 'scripts/Check-SecureBoot2023.cmd',
+    relPath: 'Check-SecureBoot2023.cmd',
     track: 'main',
     role: 'audit',
     title: 'Windows 11 25H2+ Readiness Audit',
@@ -35,7 +35,7 @@ const SCRIPT_ALLOWLIST: readonly ScriptEntry[] = [
   {
     id: 'update-main',
     fileName: 'Update-SecureBoot.cmd',
-    relPath: 'scripts/Update-SecureBoot.cmd',
+    relPath: 'Update-SecureBoot.cmd',
     track: 'main',
     role: 'update',
     title: 'Windows 11 25H2+ Certificate Enrollment',
@@ -46,7 +46,7 @@ const SCRIPT_ALLOWLIST: readonly ScriptEntry[] = [
   {
     id: 'check-compat',
     fileName: 'Check-SecureBoot2023-Compat.cmd',
-    relPath: 'scripts/compat/Check-SecureBoot2023-Compat.cmd',
+    relPath: 'Check-SecureBoot2023-Compat.cmd',
     track: 'compat',
     role: 'audit',
     title: 'Windows 10 & 11 (<= 24H2) Compatibility Audit',
@@ -57,7 +57,7 @@ const SCRIPT_ALLOWLIST: readonly ScriptEntry[] = [
   {
     id: 'update-compat',
     fileName: 'Update-SecureBoot-Compat.cmd',
-    relPath: 'scripts/compat/Update-SecureBoot-Compat.cmd',
+    relPath: 'Update-SecureBoot-Compat.cmd',
     track: 'compat',
     role: 'update',
     title: 'Windows 10 & 11 (<= 24H2) Compatibility Enrollment',
