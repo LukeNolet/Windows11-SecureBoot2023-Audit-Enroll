@@ -1,6 +1,6 @@
 # ============================================================================
 # Component : SecureBoot-Enroll
-# Version   : 4.2.0
+# Version   : 4.3.0
 # Requires  : Windows PowerShell 5.1, Set-StrictMode 2.0 safe
 # Depends on: SecureBoot-Common.ps1, components/shared/Toolkit-SafeHelpers.ps1,
 #             Toolkit-Confirm.ps1 (Read-ToolkitTypedConfirmation: APPLY for the
@@ -70,6 +70,35 @@ function Suspend-SbBitLocker {
         }
     } catch { }
 
+    return $false
+}
+
+function Resume-SbBitLocker {
+    # Turns BitLocker protection back on after this script suspended it, when the
+    # Secure Boot staging that the suspension was for did not happen. Same three layers
+    # as Suspend-SbBitLocker: Resume-BitLocker, Win32_EncryptableVolume.EnableKeyProtectors,
+    # manage-bde -protectors -enable.
+    param([string]$Drive)
+    try {
+        Import-Module BitLocker -DisableNameChecking -Verbose:$false -WarningAction SilentlyContinue -ErrorAction Stop
+        Resume-BitLocker -MountPoint $Drive -ErrorAction Stop | Out-Null
+        return $true
+    } catch { }
+    try {
+        $filter = "DriveLetter='" + $Drive.Replace("'", "''") + "'"
+        $encVol = @(Get-CimInstance -Namespace 'root\CIMV2\Security\MicrosoftVolumeEncryption' -ClassName 'Win32_EncryptableVolume' -Filter $filter -ErrorAction Stop) | Select-Object -First 1
+        if ($null -ne $encVol) {
+            $res = Invoke-CimMethod -InputObject $encVol -MethodName 'EnableKeyProtectors' -ErrorAction Stop
+            if ($null -ne $res -and $res.ReturnValue -eq 0) { return $true }
+        }
+    } catch { }
+    try {
+        $bdeExe = Join-Path ([Environment]::SystemDirectory) 'manage-bde.exe'
+        if (Test-Path -LiteralPath $bdeExe) {
+            $r = Invoke-ToolkitNativeCommand -FilePath $bdeExe -Arguments @('-protectors', '-enable', $Drive)
+            if ($r.ExitCode -eq 0) { return $true }
+        }
+    } catch { }
     return $false
 }
 
@@ -356,8 +385,8 @@ function Invoke-BitLockerSafetyGate {
         if ($bc -eq '1') { $rebootCount = [uint32]2; $suspendMode = 'AutoResume2'; break }
         if ($bc -eq '2') { $rebootCount = [uint32]0; $suspendMode = 'Indefinite'; break }
         if ($bc -eq 'Q') {
-            Write-Host '[ABORTED] BitLocker was left active. Re-run when ready to suspend.' -ForegroundColor Yellow
-            $script:ExitCode = 2
+            Write-Host '[CANCELLED] BitLocker was left active and nothing was changed. Re-run when ready to suspend.' -ForegroundColor Yellow
+            $script:ExitCode = 6
             return New-Object PSObject -Property @{ Passed = $false; SuspendMode = 'None' }
         }
         Write-Host '  Please enter 1, 2, or Q.' -ForegroundColor Yellow
@@ -437,7 +466,8 @@ function Invoke-PowerSourceGate {
 function Invoke-AvailableUpdatesStaging {
     param(
         [uint32]$TargetMask,
-        [string]$SuspendMode
+        [string]$SuspendMode,
+        [bool]$SuspendedByThisRun = $false
     )
     $sbPath   = 'HKLM:\SYSTEM\CurrentControlSet\Control\SecureBoot'
     $servPath = 'HKLM:\SYSTEM\CurrentControlSet\Control\SecureBoot\Servicing'
@@ -455,6 +485,14 @@ function Invoke-AvailableUpdatesStaging {
     } catch {
         Write-Host ('[ERROR] Failed to write AvailableUpdates: ' + $_.Exception.Message) -ForegroundColor Red
         Write-Host '        Cause: Endpoint security Tamper Protection or registry ACLs blocked the write.' -ForegroundColor Gray
+        if ($SuspendedByThisRun) {
+            # Nothing was staged, so the suspension has no purpose: turn protection back on.
+            if (Resume-SbBitLocker -Drive $env:SystemDrive) {
+                Write-Host ('        BitLocker protection on ' + $env:SystemDrive + ' was turned back on, because nothing was staged.') -ForegroundColor Yellow
+            } else {
+                Write-Host ('        BitLocker on ' + $env:SystemDrive + ' is still suspended. Turn it back on with: manage-bde -protectors -enable ' + $env:SystemDrive) -ForegroundColor Red
+            }
+        }
         Set-SbProgress -State 2 -Percent 100
         $script:ExitCode = 7
         return
@@ -494,7 +532,9 @@ function Invoke-AvailableUpdatesStaging {
 
     $availAfter = ConvertTo-UInt32Safe -Value (Get-ToolkitRegValue -Path $sbPath   -Name 'AvailableUpdates')
     $availPol   = ConvertTo-UInt32Safe -Value (Get-ToolkitRegValue -Path $servPath -Name 'AvailableUpdatesPolicy')
-    $bucketConf = Get-ToolkitRegValue -Path $servPath -Name 'BucketConfidenceLevel'
+    # Documented name is ConfidenceLevel; older builds used BucketConfidenceLevel (same order as the audit)
+    $bucketConf = Get-ToolkitRegValue -Path $servPath -Name 'ConfidenceLevel'
+    if ($null -eq $bucketConf) { $bucketConf = Get-ToolkitRegValue -Path $servPath -Name 'BucketConfidenceLevel' }
     $optOut     = Get-ToolkitRegValue -Path $sbPath   -Name 'HighConfidenceOptOut'
     $muOptIn    = Get-ToolkitRegValue -Path $sbPath   -Name 'MicrosoftUpdateManagedOptIn'
     $uefiStatus = Get-ToolkitRegValue -Path $servPath -Name 'UEFICA2023Status'
@@ -505,7 +545,7 @@ function Invoke-AvailableUpdatesStaging {
     $evtInfo = $null
     $evtErr  = $null
     try { $evtInfo = @(Get-WinEvent -FilterHashtable @{ LogName = 'System'; ProviderName = 'Microsoft-Windows-TPM-WMI'; Id = 1801, 1808 } -MaxEvents 1 -ErrorAction Stop) | Select-Object -First 1 } catch { }
-    try { $evtErr  = @(Get-WinEvent -FilterHashtable @{ LogName = 'System'; ProviderName = 'Microsoft-Windows-TPM-WMI'; Id = 1032, 1795, 1796, 1802, 1803 } -MaxEvents 1 -ErrorAction Stop) | Select-Object -First 1 } catch { }
+    try { $evtErr  = @(Get-WinEvent -FilterHashtable @{ LogName = 'System'; ProviderName = 'Microsoft-Windows-TPM-WMI'; Id = 1032, 1795, 1796, 1797, 1798, 1802, 1803 } -MaxEvents 1 -ErrorAction Stop) | Select-Object -First 1 } catch { }
 
     $availDisplay = if ($null -eq $availAfter -or $availAfter -eq 0) {
         '0x0000 (Cleared / Processed)'
@@ -641,5 +681,5 @@ function Invoke-SecureBootEnrollment {
     if (-not (Confirm-SbEnrollment -Mode $mode -BitLockerPlan $blPlan)) { return }
     if (-not (Invoke-BitLockerSuspension -Plan $blPlan)) { return }
 
-    Invoke-AvailableUpdatesStaging -TargetMask $mode.Mask -SuspendMode $blPlan.SuspendMode
+    Invoke-AvailableUpdatesStaging -TargetMask $mode.Mask -SuspendMode $blPlan.SuspendMode -SuspendedByThisRun ([bool]$blPlan.NeedsSuspend)
 }

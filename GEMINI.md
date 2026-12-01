@@ -108,4 +108,5 @@ node tools/verify-toolkit.mjs
 npm test
 npm run lint
 pwsh -File tools/Test-ToolkitLaunchers.ps1     # Windows only
+pwsh -File tests/Invoke-PesterTests.ps1        # Pester unit tests; add tests for every new function
 ```

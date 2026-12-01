@@ -698,7 +698,7 @@ export function simulateEnrollmentGates(s: GateScenario): GateSimulationResult {
       name: 'BitLocker Recovery Key & Suspension',
       mutating: true,
       status: 'block',
-      detail: 'Recovery Key backup or BitLocker suspension declined; BitLocker left active (Exit 2).',
+      detail: 'Recovery Key backup declined; BitLocker left active (Exit 2). Choosing Q at the suspension mode instead cancels with Exit 6.',
     });
     pushUnreached(7);
     return {

@@ -1,6 +1,6 @@
 # ============================================================================
 # Component : SecureBoot-Audit
-# Version   : 4.2.0
+# Version   : 4.3.0
 # Requires  : Windows PowerShell 5.1, Set-StrictMode 2.0 safe
 # Depends on: SecureBoot-Common.ps1, components/shared/Toolkit-SafeHelpers.ps1
 # Purpose   : Read-only Secure Boot 2023 readiness audit: UEFI and Secure Boot
@@ -92,6 +92,22 @@ function Show-CertInventory {
     Write-Host ('      - Microsoft Corporation KEK 2K CA 2023                  : ' + $(if ($Certs.Kek2023) {'PRESENT'} else {'MISSING'})) -ForegroundColor $(if ($Certs.Kek2023) {'Green'} else {'Yellow'})
 }
 
+function Get-SbRebootEventStartTime {
+    # The later of "14 days ago" and the last start of Windows (Win32_OperatingSystem
+    # LastBootUpTime). Fast Startup shutdowns do not count as a start, which matches the
+    # advice to do a full restart.
+    $since = (Get-Date).AddDays(-14)
+    try {
+        $os = @(Get-CimInstance -ClassName 'Win32_OperatingSystem' -ErrorAction Stop) | Select-Object -First 1
+        $boot = Get-ToolkitSafeProperty -InputObject $os -PropertyName 'LastBootUpTime' -DefaultValue $null
+        if ($null -ne $boot) {
+            $bootDt = [datetime]$boot
+            if ($bootDt -gt $since) { $since = $bootDt }
+        }
+    } catch { }
+    return $since
+}
+
 function Invoke-ServicingAndEventAudit {
     param(
         $Certs,
@@ -137,7 +153,10 @@ function Invoke-ServicingAndEventAudit {
     $rebootEvent = $null
     try { $fwInfoEvent = @(Get-WinEvent -FilterHashtable @{ LogName = 'System'; ProviderName = 'Microsoft-Windows-TPM-WMI'; Id = 1801, 1808 } -MaxEvents 1 -ErrorAction Stop) | Select-Object -First 1 } catch { }
     try { $fwErrEvent  = @(Get-WinEvent -FilterHashtable @{ LogName = 'System'; ProviderName = 'Microsoft-Windows-TPM-WMI'; Id = 1032, 1795, 1796, 1797, 1798, 1802, 1803 } -MaxEvents 1 -ErrorAction Stop) | Select-Object -First 1 } catch { }
-    try { $rebootEvent = @(Get-WinEvent -FilterHashtable @{ LogName = 'System'; ProviderName = 'Microsoft-Windows-TPM-WMI'; Id = 1800; StartTime = (Get-Date).AddDays(-14) } -MaxEvents 1 -ErrorAction Stop) | Select-Object -First 1 } catch { }
+    # 1800 counts only when it was logged after the last start: once the PC has restarted,
+    # that reboot request has been served and must not keep the verdict at "staged".
+    $rebootSince = Get-SbRebootEventStartTime
+    try { $rebootEvent = @(Get-WinEvent -FilterHashtable @{ LogName = 'System'; ProviderName = 'Microsoft-Windows-TPM-WMI'; Id = 1800; StartTime = $rebootSince } -MaxEvents 1 -ErrorAction Stop) | Select-Object -First 1 } catch { }
 
     $bootMgrReady   = if ($null -ne $capable) { [int]$capable -ge 2 } else { ($status -eq 'Updated') }
     $fully2023Ready = $Certs.Has2023 -and $Certs.Kek2023 -and $bootMgrReady -and (-not $Certs.Needs3p2023) -and (-not $isStaged)

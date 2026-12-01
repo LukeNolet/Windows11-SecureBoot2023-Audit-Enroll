@@ -1,6 +1,6 @@
 # ============================================================================
 # Component : SecureBoot-Common
-# Version   : 4.2.0
+# Version   : 4.3.0
 # Requires  : Windows PowerShell 5.1, Set-StrictMode 2.0 safe
 # Depends on: components/shared/Toolkit-SafeHelpers.ps1, Toolkit-SessionGuards.ps1,
 #             Toolkit-Activity.ps1
@@ -161,8 +161,13 @@ function Get-SbOsInfo {
     if ([string]::IsNullOrEmpty($verLabel)) {
         $verLabel = $(if ($buildNum -eq 10240) { '1507' } else { 'Build ' + $buildNum })
     }
-    $arch = 'Unknown'
-    if ($env:PROCESSOR_ARCHITEW6432) { $arch = $env:PROCESSOR_ARCHITEW6432 } elseif ($env:PROCESSOR_ARCHITECTURE) { $arch = $env:PROCESSOR_ARCHITECTURE }
+    # Architecture from the shared Get-ToolkitOsInfo (native OS architecture from the
+    # registry, so an x64 PowerShell under emulation on ARM64 still reports ARM64).
+    $arch = [string](Get-ToolkitSafeProperty -InputObject $o -PropertyName 'Architecture' -DefaultValue '')
+    if ([string]::IsNullOrEmpty($arch)) {
+        $arch = 'Unknown'
+        if ($env:PROCESSOR_ARCHITEW6432) { $arch = $env:PROCESSOR_ARCHITEW6432 } elseif ($env:PROCESSOR_ARCHITECTURE) { $arch = $env:PROCESSOR_ARCHITECTURE }
+    }
     return New-Object PSObject -Property @{
         ProductName = [string]$o.ProductName
         Version     = $verLabel

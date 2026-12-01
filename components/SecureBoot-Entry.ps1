@@ -1,6 +1,6 @@
 # ============================================================================
 # Component : SecureBoot-Entry
-# Version   : 4.2.0
+# Version   : 4.3.0
 # Requires  : Windows PowerShell 5.1, Set-StrictMode 2.0 safe
 # Depends on: every other component embedded in the launcher
 # Purpose   : One entry point for all four Secure Boot launchers. It sets the
