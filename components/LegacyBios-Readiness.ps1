@@ -1,6 +1,6 @@
 # ============================================================================
 # Component : LegacyBios-Readiness
-# Version   : 4.2.0
+# Version   : 4.3.0
 # Requires  : Windows PowerShell 5.1, Set-StrictMode 2.0 safe
 # Depends on: SecureBoot-Common.ps1, components/shared/Toolkit-SafeHelpers.ps1,
 #             Toolkit-Activity.ps1 (Invoke-ToolkitProcessWithActivity)
@@ -20,13 +20,35 @@ Set-StrictMode -Version 2.0
 # MBR2GPT ships with Windows 10 1703 (build 15063) and later.
 $script:LbMbr2GptMinBuild = 15063
 
+function Get-LbSystemDiskNumber {
+    # mbr2gpt converts the "system disk" when /disk is not given: the disk that DiskPart
+    # SELECT DISK SYSTEM picks, the one with the active system partition (Microsoft Learn,
+    # MBR2GPT.EXE). That can differ from the disk that holds Windows, for example when
+    # System Reserved is on disk 0 and Windows on disk 1. Returns the system disk number,
+    # or the Windows disk when no system partition is reported.
+    param([int]$WindowsDiskNumber)
+    try {
+        $all = @(Get-Partition -ErrorAction Stop)
+        foreach ($flag in @('IsSystem', 'IsActive')) {
+            $hits = @($all | Where-Object { [bool](Get-ToolkitSafeProperty -InputObject $_ -PropertyName $flag -DefaultValue $false) })
+            if ($hits.Count -eq 0) { continue }
+            if (@($hits | Where-Object { [int]$_.DiskNumber -eq $WindowsDiskNumber }).Count -gt 0) { return $WindowsDiskNumber }
+            return [int]$hits[0].DiskNumber
+        }
+    } catch { }
+    return $WindowsDiskNumber
+}
+
 function Get-LbSystemDiskInfo {
-    # System disk = disk that holds the Windows partition. MBR type 5 and 15
-    # are extended partitions, which mbr2gpt cannot convert.
+    # System disk = disk with the active system partition (what mbr2gpt converts), see
+    # Get-LbSystemDiskNumber. MBR type 5 and 15 are extended partitions, which mbr2gpt
+    # cannot convert.
     $letter = ([string]$env:SystemDrive).TrimEnd(':')
-    $part = Get-Partition -DriveLetter $letter -ErrorAction Stop
-    $disk = Get-Disk -Number $part.DiskNumber -ErrorAction Stop
-    $parts = @(Get-Partition -DiskNumber $part.DiskNumber -ErrorAction Stop)
+    $winPart = Get-Partition -DriveLetter $letter -ErrorAction Stop
+    $winDisk = [int]$winPart.DiskNumber
+    $sysDisk = Get-LbSystemDiskNumber -WindowsDiskNumber $winDisk
+    $disk = Get-Disk -Number $sysDisk -ErrorAction Stop
+    $parts = @(Get-Partition -DiskNumber $sysDisk -ErrorAction Stop)
     $extended = 0
     $primary = 0
     foreach ($p in $parts) {
@@ -38,7 +60,8 @@ function Get-LbSystemDiskInfo {
     $style = [string]$disk.PartitionStyle
     switch ($style) { '0' { $style = 'RAW' } '1' { $style = 'MBR' } '2' { $style = 'GPT' } }
     return New-Object PSObject -Property @{
-        DiskNumber     = [int]$part.DiskNumber
+        DiskNumber     = $sysDisk
+        WindowsDisk    = $winDisk
         PartitionStyle = $style
         FriendlyName   = [string]$disk.FriendlyName
         SizeGB         = [Math]::Round(([double]$disk.Size / 1GB), 1)
@@ -59,6 +82,10 @@ function Get-LbMbr2GptResultText {
         5 { return 'error reading the geometry and layout of the disk' }
         6 { return 'one or more volumes on the disk is encrypted' }
         7 { return 'the disk geometry and layout do not meet the requirements' }
+        8 { return 'error while creating the EFI system partition' }
+        9 { return 'error installing boot files' }
+        10 { return 'error while applying the GPT layout' }
+        100 { return 'GPT layout applied, but some boot configuration data entries could not be restored' }
         default { return ('return code ' + $Code) }
     }
 }
@@ -74,6 +101,8 @@ function Invoke-LbMbr2GptValidate {
     if ([string]::IsNullOrWhiteSpace($base)) { $base = Join-Path $env:TEMP 'SecureBoot2023-Logs' }
     $logDir = Join-Path $base ('mbr2gpt-' + (Get-Date).ToString('yyyyMMdd-HHmmss'))
     try { New-Item -ItemType Directory -Path $logDir -Force -ErrorAction Stop | Out-Null } catch { $logDir = '' }
+    # $DiskNumber is the system disk, the one the printed "mbr2gpt /convert /allowFullOS"
+    # step converts (no /disk means the system disk), so validation and conversion agree.
     $argList = @('/validate', ('/disk:' + $DiskNumber), '/allowFullOS')
     if ($logDir) { $argList += ('/logs:"' + $logDir + '"') }
     $r = Invoke-ToolkitProcessWithActivity -FilePath $exe -ArgumentList ($argList -join ' ') -Label 'mbr2gpt /validate (read-only)'
@@ -145,6 +174,9 @@ function Invoke-LegacyBiosReadiness {
     Set-ToolkitActivityStep -Step 3 -Label 'System disk layout and mbr2gpt validation' -Percent 40
     $disk = Get-LbSystemDiskInfo
     Write-Host ('[3/4] System disk         : disk ' + $disk.DiskNumber + ', ' + $disk.FriendlyName + ', ' + $disk.SizeGB + ' GB, ' + $disk.PartitionStyle + ', ' + $disk.PartitionCount + ' partitions')
+    if ([int]$disk.WindowsDisk -ne [int]$disk.DiskNumber) {
+        Write-Host ('      Windows is on disk ' + $disk.WindowsDisk + ', but the active system partition is on disk ' + $disk.DiskNumber + '. mbr2gpt converts disk ' + $disk.DiskNumber + '.') -ForegroundColor Yellow
+    }
     $needsConvert = ($disk.PartitionStyle -eq 'MBR')
     $blocker = $false
     if ($disk.PartitionStyle -eq 'GPT') {
@@ -166,6 +198,10 @@ function Invoke-LegacyBiosReadiness {
             Write-Host '      mbr2gpt validation : PASSED (no changes made)' -ForegroundColor Green
         } else {
             Write-Host ('      mbr2gpt validation : FAILED, ' + $v.Detail) -ForegroundColor Red
+            if ($v.ExitCode -eq 6) {
+                Write-Host '      Microsoft Learn: mbr2gpt converts a BitLocker disk only while protection is suspended.' -ForegroundColor Yellow
+                Write-Host ('      Suspend it (manage-bde -protectors -disable ' + $env:SystemDrive + '), then run this check again.') -ForegroundColor Yellow
+            }
             $blocker = $true
         }
         if ($v.LogDir) {

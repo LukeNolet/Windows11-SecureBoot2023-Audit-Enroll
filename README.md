@@ -2,7 +2,7 @@
 
 ![OS](https://img.shields.io/badge/OS-Windows%2010%20%7C%20Windows%2011-0078D4?logo=windows)
 ![PowerShell](https://img.shields.io/badge/Windows%20PowerShell-5.1-5391FE?logo=powershell)
-![Release](https://img.shields.io/badge/Release-v4.2.0-blue)
+![Release](https://img.shields.io/badge/Release-v4.3.0-blue)
 ![License](https://img.shields.io/badge/License-MIT-green)
 
 Check whether a Windows PC is ready for the Microsoft Secure Boot 2023 certificates
@@ -114,7 +114,7 @@ declined), `2` blocked, `3` and up tool-specific.
 | `3` | Legacy BIOS (CSM) boot mode | Legacy BIOS (CSM) boot mode | |
 | `4` | Secure Boot off, or firmware in Setup Mode | Secure Boot off | |
 | `5` | | Restart or firmware update pending | |
-| `6` | | Cancelled (mode, power, `APPLY` or `SUSPEND` prompt) | |
+| `6` | | Cancelled (mode, power, BitLocker suspension mode, `APPLY` or `SUSPEND` prompt) | |
 | `7` | | Registry write blocked (permissions or security software) | |
 | `8` | | Firmware in Setup Mode (restore factory keys) | |
 | `9` | | Scheduled task or 2023 update files missing (install Windows updates) | |
@@ -125,12 +125,63 @@ declined), `2` blocked, `3` and up tool-specific.
 
 ---
 
+## What the check script reports
+
+The check is read-only. It prints eight numbered lines, then a verdict, the required
+action steps, advisories and, when an update is needed, a BitLocker warning.
+
+| Line | What it reads | Effect on the verdict |
+| :--- | :--- | :--- |
+| `[1/8]` Secure Boot state | `PEFirmwareType` (1 = Legacy BIOS), `Confirm-SecureBootUEFI`, then `UEFISecureBootEnabled` | Legacy BIOS: exit `3`. Off: blocker, exit `4` |
+| `[2/8]` UEFI firmware mode | `SetupMode` variable | Setup Mode: blocker, exit `4` |
+| `[3/8]` TPM | `Win32_Tpm` spec version, `Get-Tpm` | Advisory only (TPM 1.2, not ready, or none) |
+| `[4/8]` `db` certificates | Windows Production PCA 2011, Windows UEFI CA 2023, Microsoft Corporation UEFI CA 2011, Microsoft UEFI CA 2023, Microsoft Option ROM UEFI CA 2023 | `db` unreadable: exit `1` |
+| `[5/8]` `KEK` certificates | Microsoft Corporation KEK CA 2011, Microsoft Corporation KEK 2K CA 2023 | |
+| `[6/8]` Servicing | Firmware version and date; `UEFICA2023Status`, `WindowsUEFICA2023Capable`, `UEFICA2023Error` and `UEFICA2023ErrorEvent`; `AvailableUpdates` and `AvailableUpdatesPolicy` (bits decoded, revocation bits flagged in red); `HighConfidenceOptOut`, `MicrosoftUpdateManagedOptIn`, `ConfidenceLevel` / `BucketHash`; `WinCsFlags.exe /query` (query only); the `Secure-Boot-Update` task and the `.bin` payloads in `%WINDIR%\System32\SecureBootUpdates`; TPM-WMI events in the System log | Decides ready, staged or action needed |
+| `[7/8]` Endpoint security | Third-party antivirus (Security Center), Defender Tamper Protection | Warning box when an update is needed |
+| `[8/8]` BitLocker | Shared `Toolkit-BitLockerStatus` on the system drive, recovery password protector | Critical warning box when on or unknown and an update is needed |
+
+**Verdicts:** `FULLY READY` (exit `0`: 2023 `db`, KEK 2023, booting the 2023-signed boot
+manager, third-party 2023 CAs where the 2011 one is present, nothing staged),
+`UPDATE STAGED` (exit `20`), `PARTIAL 2023 ENROLLMENT` and `ACTION NEEDED` (exit `10`),
+`NOT READY` (exit `4`).
+
+**TPM-WMI events read** (System log, source `Microsoft-Windows-TPM-WMI`, Microsoft
+"Secure Boot DB and DBX variable update events"): `1808` updated (success), `1801`
+certificates not yet applied to firmware, `1800` restart required (counted only when it
+was logged after the last start), and the blockers `1032` (BitLocker configuration),
+`1795`, `1796` (firmware or update error), `1797` (Windows UEFI CA 2023 not in `db`),
+`1798` (boot manager not signed with the 2023 CA), `1802` (known firmware issue) and
+`1803` (no PK-signed KEK). A blocker older than a `1808` event is shown as superseded.
+`UEFICA2023Error` codes the script explains: `0x80070002`, `0x80070005`, `0x80070013`,
+`0x80070057`, `0x80070490`, `0x800705B4`, `0xC0000022`, `0xC00000BB`, `0xC000000D`,
+`0x800F081F`.
+
+## What the update script asks, in order
+
+| Check | Question or gate | Exit when it stops |
+| :--- | :--- | :--- |
+| 1/7 | UEFI, Secure Boot on, not in Setup Mode; already fully up to date stops here | `3`, `4`, `8`, or `0` |
+| 2/7 | `Secure-Boot-Update` task present and enabled, 2023 `.bin` payloads present | `9`, `12` |
+| 3/7 | No pending restart (shared `Toolkit-PendingReboot`, including firmware devices); then **Y/N**: no BIOS/UEFI update is queued | `5` |
+| 4/7 | Mode `[1]` `0x5944`, `[2]` `0x0040` (skipped if already in `db`), `[Q]` | `6` (or `0`) |
+| 5/7 | Power source; battery or unknown needs `CONTINUE` | `6` |
+| 6/7 | BitLocker: **Y/N** recovery key backed up (`N` exits `2`), then suspension `[1]` 2 restarts, `[2]` until re-enabled, `[Q]` cancel (`6`). Unknown state needs `CONTINUE` (else `2`) | `2`, `6` |
+| - | `APPLY`, then `SUSPEND` when BitLocker is suspended | `6` |
+| 7/7 | Suspends BitLocker (`2` on failure), writes `AvailableUpdates` (`7` on failure; BitLocker is then turned back on), starts the task, waits 10 seconds and prints a diagnostic report of the values above | `0` |
+
+`/NonInteractive` runs checks 1 to 3 without the Y/N question and stops before any change.
+
+---
+
 ## Legacy BIOS (CSM) PCs
 
 Secure Boot only works when the PC boots in UEFI mode, and UEFI boot needs a GPT system
 disk. `legacy-bios\Check-LegacyBios-UefiReadiness.cmd` is read-only. It checks the boot
 mode, the Windows version, the system disk layout, runs `mbr2gpt /validate /allowFullOS`
-(validation only), checks BitLocker, and lists the steps:
+(validation only) on the **system disk** (the one with the active system partition, which
+is the disk `mbr2gpt` converts; it says so when Windows is on another disk), checks
+BitLocker, and lists the steps:
 
 1. Back up. Suspend BitLocker if it is on.
 2. `mbr2gpt /convert /allowFullOS` (cannot be undone; the disk then boots only in UEFI mode).
@@ -138,7 +189,10 @@ mode, the Windows version, the system disk layout, runs `mbr2gpt /validate /allo
 4. Delete and recreate the BitLocker protectors, then resume BitLocker.
 5. Run the Secure Boot check script.
 
-The script never converts the disk itself.
+The script never converts the disk itself. It reports `mbr2gpt` return codes with their
+Microsoft Learn meaning (0 to 10 and 100); code `6` means an encrypted volume, so it tells
+you to suspend BitLocker first. Its `mbr2gpt` logs go to an `mbr2gpt-<date>` folder next
+to the log file. Build older than Windows 10 1703 (no `mbr2gpt`): exit `2`.
 
 ---
 
@@ -184,6 +238,13 @@ The script never converts the disk itself.
   versions), `tools/sync-components.mjs --check`, and `tools/Test-ToolkitLaunchers.ps1`
   on Windows with Windows PowerShell 5.1 (64-bit and 32-bit) and PowerShell 7.
 * `.cmd` and `.ps1` files are stored with CRLF line endings, byte for byte (`-text` in `.gitattributes`).
+* Pester tests: `tests\SecureBoot.Tests.ps1`, run with
+  `powershell -NoProfile -ExecutionPolicy Bypass -File tests\Invoke-PesterTests.ps1` and in
+  CI by `.github/workflows/pester-tests.yml` (Windows PowerShell 5.1 64/32-bit and
+  PowerShell 7). Firmware, registry, BitLocker and disks are mocked.
+* `src\`, `index.html`, `server.ts`: React/Vite web viewer (overview, gate simulator,
+  `AvailableUpdates` bitmask and error decoder, script inspector, reference docs).
+  `npm run dev` starts it.
 * AI assistants: read [GEMINI.md](GEMINI.md) before changing anything.
 
 ---
@@ -194,6 +255,8 @@ The script never converts the disk itself.
 - [Windows Secure Boot key creation and management guidance](https://learn.microsoft.com/en-us/windows-hardware/manufacture/desktop/windows-secure-boot-key-creation-and-management-guidance) - Microsoft Learn: db, KEK and certificate names.
 - [MBR2GPT.EXE](https://learn.microsoft.com/en-us/windows/deployment/mbr-to-gpt) - Microsoft Learn: Legacy BIOS check, `/validate /allowFullOS`, disk requirements, return codes, BitLocker protector steps.
 - [SecureBoot module](https://learn.microsoft.com/en-us/powershell/module/secureboot/) - Microsoft Learn: `Confirm-SecureBootUEFI`, `Get-SecureBootUEFI`.
+- [Suspend-BitLocker](https://learn.microsoft.com/en-us/powershell/module/bitlocker/suspend-bitlocker) - Microsoft Learn: `-RebootCount` 0 to 15, 0 suspends until `Resume-BitLocker`.
+- [Secure Boot DB and DBX variable update events](https://support.microsoft.com/en-us/topic/secure-boot-db-and-dbx-variable-update-events-37e47cf8-608b-4a87-8175-bdead630eb69) - Microsoft Support: TPM-WMI event IDs 1032 and 1795 to 1808.
 - [Get-BitLockerVolume](https://learn.microsoft.com/en-us/powershell/module/bitlocker/get-bitlockervolume) - Microsoft Learn: BitLocker status.
 - [Win32_EncryptableVolume class](https://learn.microsoft.com/en-us/windows/win32/secprov/win32-encryptablevolume) - Microsoft Learn: BitLocker status fallback.
 - [DisableKeyProtectors method of the Win32_EncryptableVolume class](https://learn.microsoft.com/en-us/windows/win32/secprov/disablekeyprotectors-win32-encryptablevolume) - Microsoft Learn: suspension for a number of restarts.

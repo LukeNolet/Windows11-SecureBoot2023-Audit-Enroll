@@ -1,6 +1,6 @@
 @echo off
 setlocal EnableExtensions DisableDelayedExpansion
-:: Version : 4.2.0
+:: Version : 4.3.0
 :: Target  : Windows 10 1703 and newer, Windows 11, booted in Legacy BIOS (CSM) mode
 :: Role    : Legacy BIOS to UEFI readiness check (read-only, changes nothing)
 :: Runtime : Windows PowerShell 5.1 (TOOL_PS5_ONLY=1)
@@ -9,8 +9,8 @@ setlocal EnableExtensions DisableDelayedExpansion
 ::           node tools/sync-components.mjs. Edit components\, not this file.
 :: ---- TOOL CONFIG (read by the shared launcher block below) ---------------
 set "TOOL_NAME=Legacy BIOS to UEFI Readiness Check"
-set "TOOL_VERSION=4.2.0"
-set "TOOL_TITLE=Legacy BIOS to UEFI Readiness Check (v4.2.0)"
+set "TOOL_VERSION=4.3.0"
+set "TOOL_TITLE=Legacy BIOS to UEFI Readiness Check (v4.3.0)"
 set "TOOL_ADMIN_REASON=Administrator rights are needed to read the disk layout, run mbr2gpt /validate"
 set "TOOL_ADMIN_REASON2=and read BitLocker. Nothing is changed."
 set "TOOL_UAC_DEFAULT=Y"
@@ -203,12 +203,15 @@ echo [INFO] Unable to launch Windows Terminal; continuing in the current console
 call :TOOL_ADAPTER
 if not exist "%PS_EXE%" set "PS_EXE=%PS5_EXE%"
 "%PS_EXE%" -NoProfile -ExecutionPolicy Bypass -Command ^
+  "if ($ExecutionContext.SessionState.LanguageMode -ne 'FullLanguage') { Write-Host ('[ERROR] PowerShell is running in ' + $ExecutionContext.SessionState.LanguageMode + ' mode (an AppLocker or Windows Defender Application Control policy). This tool needs FullLanguage mode; ask the administrator of this PC to allow it.') -ForegroundColor Red; exit 1 };" ^
   "$global:TOOLKIT_EXIT_CODE = $null; try { if (-not [string]::IsNullOrWhiteSpace($env:TOOL_TITLE)) { $Host.UI.RawUI.WindowTitle = $env:TOOL_TITLE } } catch {}; $p = $env:SCRIPT_PATH;" ^
   "$lines = [System.IO.File]::ReadAllLines($p, [System.Text.Encoding]::ASCII); $m = '#' + '===PS1_START==='; $idx = [Array]::IndexOf($lines, $m);" ^
   "if ($idx -lt 0) { [Console]::Error.WriteLine('[ERROR] Embedded payload marker not found.'); exit 1 }; $code = ($lines[($idx + 1)..($lines.Length - 1)] -join [Environment]::NewLine);" ^
   "try { & ([ScriptBlock]::Create($code)) } catch { Write-Host ('[ERROR] ' + $_.Exception.Message) -ForegroundColor Red; exit 1 }; if ($null -ne $global:TOOLKIT_EXIT_CODE) { exit [int]$global:TOOLKIT_EXIT_CODE };" ^
   "exit [int]$env:TOOL_DEFAULT_EXIT"
 set "PS_EXIT=%ERRORLEVEL%"
+:: Ctrl+C / Ctrl+Break end PowerShell with STATUS_CONTROL_C_EXIT (0xC000013A): report it as 1 (cancelled)
+if "%PS_EXIT%"=="-1073741510" set "PS_EXIT=1"
 
 :: 4. SAFETY NET: PowerShell ended while the no-scroll screen was still active
 :: (crash or forced exit). Leave the alternate buffer, then replay the output
@@ -219,7 +222,10 @@ echo.
 echo [INFO] The run ended before the screen was restored. Its output is repeated
 echo        below so you can scroll back and copy it.
 echo ----------------------------------------------------------------------------
-type "%TOOLKIT_REPLAY_FILE%"
+:: The file is UTF-8 (event messages on non-English Windows are not ASCII); "type" would print
+:: it in the OEM code page, so PowerShell prints it and "type" is only the fallback.
+"%PS5_EXE%" -NoProfile -ExecutionPolicy Bypass -Command "try { Write-Host ([System.IO.File]::ReadAllText($env:TOOLKIT_REPLAY_FILE, [System.Text.Encoding]::UTF8)) } catch { exit 1 }"
+if errorlevel 1 type "%TOOLKIT_REPLAY_FILE%"
 echo ----------------------------------------------------------------------------
 del /f /q "%TOOLKIT_REPLAY_FILE%" >nul 2>&1
 :TK_REPLAY_DONE
@@ -444,7 +450,7 @@ function Get-ToolkitRegValue {
 # >>> COMPONENT components/shared/Toolkit-OsInfo.ps1
 # ============================================================================
 # Component : Toolkit-OsInfo
-# Version   : 1.1.0
+# Version   : 1.1.1
 # Requires  : Windows PowerShell 5.1 or PowerShell 7.x, Set-StrictMode 2.0 safe
 # Depends on: core/Toolkit-SafeHelpers.ps1 1.1.0 (Get-ToolkitRegistryItem, so a
 #             32-bit host reads the 64-bit CurrentVersion key)
@@ -459,6 +465,10 @@ function Get-ToolkitRegValue {
 # Source    : Merged from Get-Windows11OsInfo (Secure Boot 2023 Audit & Enroll),
 #             Get-InstalledOsInfo (System Repair Toolkit), Get-OsAndAuditState
 #             (Audit Mode) and Get-DetailedSystemProfile (Event Viewer).
+#             1.1.1: Architecture comes from the machine-wide PROCESSOR_ARCHITECTURE
+#             (Session Manager\Environment). An x64 PowerShell 7 emulated on an
+#             ARM64 PC sees PROCESSOR_ARCHITECTURE=AMD64 and no
+#             PROCESSOR_ARCHITEW6432, so it was reported as x64.
 # ============================================================================
 Set-StrictMode -Version 2.0
 
@@ -514,7 +524,9 @@ function Get-ToolkitOsInfo {
     }
 
     $osArch = 'x86'
-    $nativeArch = [string]$env:PROCESSOR_ARCHITEW6432
+    $nativeArch = ''
+    try { $nativeArch = [string](Get-ToolkitRegValue -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\Environment' -Name 'PROCESSOR_ARCHITECTURE' -DefaultValue '') } catch {}
+    if ([string]::IsNullOrEmpty($nativeArch)) { $nativeArch = [string]$env:PROCESSOR_ARCHITEW6432 }
     if ([string]::IsNullOrEmpty($nativeArch)) { $nativeArch = [string]$env:PROCESSOR_ARCHITECTURE }
     switch -Regex ($nativeArch) {
         'ARM64' { $osArch = 'ARM64' }
@@ -709,7 +721,7 @@ function Get-ToolkitPendingReboot {
 # >>> COMPONENT components/shared/Toolkit-BitLockerStatus.ps1
 # ============================================================================
 # Component : Toolkit-BitLockerStatus
-# Version   : 1.1.0
+# Version   : 1.1.1
 # Requires  : Windows PowerShell 5.1 or PowerShell 7.x, Set-StrictMode 2.0 safe,
 #             Administrator for full detail (Win32_EncryptableVolume)
 # Depends on: nothing (read-only; it never suspends or changes BitLocker)
@@ -742,6 +754,11 @@ function Get-ToolkitPendingReboot {
 #             Get-SystemDriveBitLockerSummary (DiskCheck),
 #             Get-FixedVolumeBitLockerState (Audit Mode) and
 #             Test-BitLockerPreBootPin (System Repair Toolkit).
+#             1.1.1: "Suspended" is reported only for a FULLY encrypted volume.
+#             GetProtectionStatus returns PROTECTION OFF for a partially
+#             encrypted volume too (encryption still running or paused), so a
+#             volume being encrypted was wrongly shown as Suspended.
+#             Resolve-ToolkitBitLockerProtection holds the rule (tested offline).
 # ============================================================================
 Set-StrictMode -Version 2.0
 
@@ -760,6 +777,23 @@ function ConvertTo-ToolkitKeyProtectorName {
         10 { return 'CngProtector' }
         default { return 'Unknown' }
     }
+}
+
+function Resolve-ToolkitBitLockerProtection {
+    # Protection label from the raw values. GetProtectionStatus is OFF for a partially
+    # encrypted volume and when the key is in the clear (protectors disabled = suspended),
+    # so only a fully encrypted volume with protectors and protection off is Suspended.
+    param(
+        $ProtectionOn,
+        [string]$ConversionStatus = 'Unknown',
+        [int]$KeyProtectorCount = 0
+    )
+    if ($ProtectionOn -eq $true) { return 'On' }
+    if ($ProtectionOn -eq $false) {
+        if ($ConversionStatus -eq 'FullyEncrypted' -and $KeyProtectorCount -gt 0) { return 'Suspended' }
+        return 'Off'
+    }
+    return 'Unknown'
 }
 
 function Get-ToolkitBitLockerState {
@@ -875,10 +909,7 @@ function Get-ToolkitBitLockerState {
     foreach ($kpName in @('TpmPin', 'TpmStartupKey', 'TpmPinStartupKey', 'ExternalKey', 'Passphrase')) {
         if (@($r.KeyProtectors) -contains $kpName) { $r.RequiresBootInput = $true }
     }
-    # Protection off on an encrypted volume that still has protectors = suspended
-    if ($r.ProtectionOn -eq $false -and $r.ConversionStatus -ne 'FullyDecrypted' -and $r.ConversionStatus -ne 'Unknown' -and @($r.KeyProtectors).Count -gt 0) {
-        $r.Protection = 'Suspended'
-    }
+    $r.Protection = Resolve-ToolkitBitLockerProtection -ProtectionOn $r.ProtectionOn -ConversionStatus $r.ConversionStatus -KeyProtectorCount (@($r.KeyProtectors).Count)
     return [PSCustomObject]$r
 }
 # <<< COMPONENT components/shared/Toolkit-BitLockerStatus.ps1
@@ -1130,7 +1161,7 @@ function Wait-ToolkitExitKey {
 # >>> COMPONENT components/shared/Toolkit-SessionGuards.ps1
 # ============================================================================
 # Component : Toolkit-SessionGuards
-# Version   : 1.0.0
+# Version   : 1.0.1
 # Requires  : Windows PowerShell 5.1 or PowerShell 7.x, Set-StrictMode 2.0 safe
 # Depends on: console/Toolkit-ScrollbackReplay.ps1 (Enter-/Exit-ToolkitAltBuffer)
 # Purpose   : Session-only console and power guards. Nothing is written to the
@@ -1146,6 +1177,11 @@ function Wait-ToolkitExitKey {
 # Source    : Merged from Windows11-EventViewer-Diagnostic v2.5.0
 #             (Session-Guards.ps1) and Windows11-AuditMode-Sysprep v3.1.0
 #             (Repair-ConsoleProgress.ps1).
+#             1.0.1: VT support is checked on the console itself, not assumed from
+#             WT_SESSION. A console window started from Windows Terminal (for
+#             example with "start" or a second UAC prompt) inherits WT_SESSION
+#             but is conhost.exe; without VT on, the no-scroll and taskbar escape
+#             codes were printed as text there.
 # ============================================================================
 Set-StrictMode -Version 2.0
 
@@ -1158,6 +1194,7 @@ $script:ToolkitGuardOutputMode       = [uint32]0
 $script:ToolkitGuardOutputModeSaved  = $false
 $script:ToolkitGuardSleepActive      = $false
 $script:ToolkitGuardIsWindowsTerminal = (-not [string]::IsNullOrEmpty($env:WT_SESSION))
+$script:ToolkitGuardVtOk             = $true
 
 function Initialize-ToolkitGuardInterop {
     if ($script:ToolkitGuardWin32Loaded) { return }
@@ -1207,7 +1244,7 @@ function Set-ToolkitTaskbarProgress {
         [Parameter(Mandatory = $false)]
         [int]$Percent = 0
     )
-    if (-not $script:ToolkitGuardIsWindowsTerminal) { return }
+    if (-not $script:ToolkitGuardIsWindowsTerminal -or -not $script:ToolkitGuardVtOk) { return }
     $p = [Math]::Max(0, [Math]::Min(100, $Percent))
     try {
         [Console]::Write(('{0}]9;4;{1};{2}{3}' -f [char]27, $State, $p, [char]7))
@@ -1224,7 +1261,8 @@ function Enter-ToolkitSessionGuards {
     Initialize-ToolkitGuardInterop
     $invalidHandle = New-Object System.IntPtr(-1)
     $quickEditOff = $false
-    $vtReady = $script:ToolkitGuardIsWindowsTerminal
+    $vtReady = $false
+    $vtKnown = $false
 
     if ($script:ToolkitGuardWin32Loaded) {
         # 1. Idle sleep guard
@@ -1251,25 +1289,28 @@ function Enter-ToolkitSessionGuards {
             }
         } catch {}
 
-        # 3. VT processing on conhost.exe so the alternate buffer escape codes work
-        if (-not $vtReady) {
-            try {
-                $hOut = [ToolkitConsoleGuard]::GetStdHandle([ToolkitConsoleGuard]::STD_OUTPUT_HANDLE)
-                $outMode = [uint32]0
-                $vtBit = [ToolkitConsoleGuard]::ENABLE_VIRTUAL_TERMINAL_PROCESSING
-                if ($hOut -ne [IntPtr]::Zero -and $hOut -ne $invalidHandle -and [ToolkitConsoleGuard]::GetConsoleMode($hOut, [ref]$outMode)) {
-                    if (([uint32]$outMode -band $vtBit) -ne 0) {
-                        $vtReady = $true
-                    } elseif ([ToolkitConsoleGuard]::SetConsoleMode($hOut, [uint32]([uint32]$outMode -bor $vtBit))) {
-                        $script:ToolkitGuardOutputHandle = $hOut
-                        $script:ToolkitGuardOutputMode = $outMode
-                        $script:ToolkitGuardOutputModeSaved = $true
-                        $vtReady = $true
-                    }
+        # 3. VT processing so the alternate buffer and taskbar escape codes work. Checked
+        #    on the console itself, also when WT_SESSION is set (see 1.0.1 above).
+        try {
+            $hOut = [ToolkitConsoleGuard]::GetStdHandle([ToolkitConsoleGuard]::STD_OUTPUT_HANDLE)
+            $outMode = [uint32]0
+            $vtBit = [ToolkitConsoleGuard]::ENABLE_VIRTUAL_TERMINAL_PROCESSING
+            if ($hOut -ne [IntPtr]::Zero -and $hOut -ne $invalidHandle -and [ToolkitConsoleGuard]::GetConsoleMode($hOut, [ref]$outMode)) {
+                $vtKnown = $true
+                if (([uint32]$outMode -band $vtBit) -ne 0) {
+                    $vtReady = $true
+                } elseif ([ToolkitConsoleGuard]::SetConsoleMode($hOut, [uint32]([uint32]$outMode -bor $vtBit))) {
+                    $script:ToolkitGuardOutputHandle = $hOut
+                    $script:ToolkitGuardOutputMode = $outMode
+                    $script:ToolkitGuardOutputModeSaved = $true
+                    $vtReady = $true
                 }
-            } catch {}
-        }
+            }
+        } catch {}
     }
+    # Output redirected or the console API unavailable: fall back to what WT_SESSION says
+    if (-not $vtKnown) { $vtReady = $script:ToolkitGuardIsWindowsTerminal }
+    $script:ToolkitGuardVtOk = $vtReady
 
     # 4. No-scroll alternate buffer (interactive, VT-capable, not redirected, no /AllowScroll)
     $noScroll = $false
@@ -1330,7 +1371,7 @@ function Exit-ToolkitSessionGuards {
 # >>> COMPONENT components/shared/Toolkit-Activity.ps1
 # ============================================================================
 # Component : Toolkit-Activity
-# Version   : 1.0.1
+# Version   : 1.0.2
 # Requires  : Windows PowerShell 5.1 or PowerShell 7.x, Set-StrictMode 2.0 safe
 # Depends on: optional console/Toolkit-SessionGuards.ps1 (Set-ToolkitTaskbarProgress,
 #             used for the Windows Terminal tab/taskbar indicator when loaded)
@@ -1375,6 +1416,10 @@ function Exit-ToolkitSessionGuards {
 # writes the OEM code page; both are detected. The program is never killed:
 # if the script is stopped with Ctrl+C the program keeps running and a warning
 # says so.
+#
+# 1.0.2: arguments are quoted with the Windows (CommandLineToArgvW) rules, so a
+# value ending in a backslash ("C:\Mount Dir\") no longer swallows its closing
+# quote; an exit code that cannot be read is reported as -1, never as 0.
 #
 # Call Stop-ToolkitActivity in the outermost finally block, BEFORE
 # Exit-ToolkitSessionGuards, so the title and taskbar are restored first.
@@ -1666,7 +1711,26 @@ function ConvertTo-ToolkitArgumentString {
         $s = [string]$a
         if ($s.Length -eq 0) { $parts.Add('""'); continue }
         if ($s.IndexOfAny([char[]]@(' ', "`t", '"')) -ge 0) {
-            $s = '"' + $s.Replace('"', '\"') + '"'
+            # CommandLineToArgvW / C runtime rules: backslashes are literal unless they
+            # come before a quote. Before an embedded quote they are doubled and the
+            # quote is escaped; before the closing quote they are doubled.
+            $sb = New-Object System.Text.StringBuilder
+            [void]$sb.Append([char]34)
+            $bs = 0
+            foreach ($ch in $s.ToCharArray()) {
+                if ($ch -eq [char]92) { $bs++; continue }
+                if ($ch -eq [char]34) {
+                    [void]$sb.Append([char]92, (2 * $bs) + 1)
+                    [void]$sb.Append([char]34)
+                    $bs = 0
+                    continue
+                }
+                if ($bs -gt 0) { [void]$sb.Append([char]92, $bs); $bs = 0 }
+                [void]$sb.Append($ch)
+            }
+            if ($bs -gt 0) { [void]$sb.Append([char]92, 2 * $bs) }
+            [void]$sb.Append([char]34)
+            $s = $sb.ToString()
         }
         $parts.Add($s)
     }
@@ -1864,7 +1928,9 @@ function Invoke-ToolkitProcessWithActivity {
         }
 
         $proc.WaitForExit()
-        $exitCode = [int]$proc.ExitCode
+        # Never turn an unreadable exit code into 0 (success): keep -1 instead
+        $ec = $proc.ExitCode
+        if ($null -ne $ec) { $exitCode = [int]$ec }
     } finally {
         Clear-ToolkitActivityStatus
         if ($null -ne $fs) { try { $fs.Dispose() } catch {} }
@@ -2070,7 +2136,7 @@ function Test-ToolkitFreeMemory {
 # >>> COMPONENT components/shared/Toolkit-Log.ps1
 # ============================================================================
 # Component : Toolkit-Log
-# Version   : 1.0.0
+# Version   : 1.0.1
 # Requires  : Windows PowerShell 5.1 or PowerShell 7.x, Set-StrictMode 2.0 safe
 # Depends on: nothing
 # Purpose   : Default UTF-8 (no BOM) debug log + Start-Transcript, opt-out with
@@ -2085,6 +2151,9 @@ function Test-ToolkitFreeMemory {
 #             output is not written to the transcript a second time.
 # Source    : Write-ToolkitLog.ps1 from the Audit Mode / Sysprep repo, v3.1.0.
 #             The fallback folder name is now a parameter instead of fixed.
+#             1.0.1: Start-Transcript uses -LiteralPath. With -Path, a folder name
+#             with [ or ] (for example "Tools [2025]") is read as a wildcard and
+#             the transcript silently did not start.
 # ============================================================================
 Set-StrictMode -Version 2.0
 
@@ -2122,7 +2191,7 @@ function Initialize-ToolkitLog {
     foreach ($dir in $candidates) {
         try {
             if (-not (Test-Path -LiteralPath $dir)) {
-                New-Item -ItemType Directory -Path $dir -Force -ErrorAction Stop | Out-Null
+                [void][System.IO.Directory]::CreateDirectory($dir)
             }
             $probe = Join-Path $dir ('.write_test_' + [Guid]::NewGuid().ToString('N'))
             [System.IO.File]::WriteAllText($probe, 'ok', $script:ToolkitUtf8NoBom)
@@ -2160,7 +2229,7 @@ function Initialize-ToolkitLog {
     }
 
     try {
-        Start-Transcript -Path $script:ToolkitTranscriptPath -Force -ErrorAction Stop | Out-Null
+        Start-Transcript -LiteralPath $script:ToolkitTranscriptPath -Force -ErrorAction Stop | Out-Null
         $script:ToolkitTranscriptOn = $true
     } catch {
         $script:ToolkitTranscriptOn = $false
@@ -2229,7 +2298,7 @@ function Stop-ToolkitLog {
 # >>> COMPONENT components/SecureBoot-Common.ps1
 # ============================================================================
 # Component : SecureBoot-Common
-# Version   : 4.2.0
+# Version   : 4.3.0
 # Requires  : Windows PowerShell 5.1, Set-StrictMode 2.0 safe
 # Depends on: components/shared/Toolkit-SafeHelpers.ps1, Toolkit-SessionGuards.ps1,
 #             Toolkit-Activity.ps1
@@ -2390,8 +2459,13 @@ function Get-SbOsInfo {
     if ([string]::IsNullOrEmpty($verLabel)) {
         $verLabel = $(if ($buildNum -eq 10240) { '1507' } else { 'Build ' + $buildNum })
     }
-    $arch = 'Unknown'
-    if ($env:PROCESSOR_ARCHITEW6432) { $arch = $env:PROCESSOR_ARCHITEW6432 } elseif ($env:PROCESSOR_ARCHITECTURE) { $arch = $env:PROCESSOR_ARCHITECTURE }
+    # Architecture from the shared Get-ToolkitOsInfo (native OS architecture from the
+    # registry, so an x64 PowerShell under emulation on ARM64 still reports ARM64).
+    $arch = [string](Get-ToolkitSafeProperty -InputObject $o -PropertyName 'Architecture' -DefaultValue '')
+    if ([string]::IsNullOrEmpty($arch)) {
+        $arch = 'Unknown'
+        if ($env:PROCESSOR_ARCHITEW6432) { $arch = $env:PROCESSOR_ARCHITEW6432 } elseif ($env:PROCESSOR_ARCHITECTURE) { $arch = $env:PROCESSOR_ARCHITECTURE }
+    }
     return New-Object PSObject -Property @{
         ProductName = [string]$o.ProductName
         Version     = $verLabel
@@ -2596,7 +2670,7 @@ function Write-SbBanner {
 # >>> COMPONENT components/LegacyBios-Readiness.ps1
 # ============================================================================
 # Component : LegacyBios-Readiness
-# Version   : 4.2.0
+# Version   : 4.3.0
 # Requires  : Windows PowerShell 5.1, Set-StrictMode 2.0 safe
 # Depends on: SecureBoot-Common.ps1, components/shared/Toolkit-SafeHelpers.ps1,
 #             Toolkit-Activity.ps1 (Invoke-ToolkitProcessWithActivity)
@@ -2616,13 +2690,35 @@ Set-StrictMode -Version 2.0
 # MBR2GPT ships with Windows 10 1703 (build 15063) and later.
 $script:LbMbr2GptMinBuild = 15063
 
+function Get-LbSystemDiskNumber {
+    # mbr2gpt converts the "system disk" when /disk is not given: the disk that DiskPart
+    # SELECT DISK SYSTEM picks, the one with the active system partition (Microsoft Learn,
+    # MBR2GPT.EXE). That can differ from the disk that holds Windows, for example when
+    # System Reserved is on disk 0 and Windows on disk 1. Returns the system disk number,
+    # or the Windows disk when no system partition is reported.
+    param([int]$WindowsDiskNumber)
+    try {
+        $all = @(Get-Partition -ErrorAction Stop)
+        foreach ($flag in @('IsSystem', 'IsActive')) {
+            $hits = @($all | Where-Object { [bool](Get-ToolkitSafeProperty -InputObject $_ -PropertyName $flag -DefaultValue $false) })
+            if ($hits.Count -eq 0) { continue }
+            if (@($hits | Where-Object { [int]$_.DiskNumber -eq $WindowsDiskNumber }).Count -gt 0) { return $WindowsDiskNumber }
+            return [int]$hits[0].DiskNumber
+        }
+    } catch { }
+    return $WindowsDiskNumber
+}
+
 function Get-LbSystemDiskInfo {
-    # System disk = disk that holds the Windows partition. MBR type 5 and 15
-    # are extended partitions, which mbr2gpt cannot convert.
+    # System disk = disk with the active system partition (what mbr2gpt converts), see
+    # Get-LbSystemDiskNumber. MBR type 5 and 15 are extended partitions, which mbr2gpt
+    # cannot convert.
     $letter = ([string]$env:SystemDrive).TrimEnd(':')
-    $part = Get-Partition -DriveLetter $letter -ErrorAction Stop
-    $disk = Get-Disk -Number $part.DiskNumber -ErrorAction Stop
-    $parts = @(Get-Partition -DiskNumber $part.DiskNumber -ErrorAction Stop)
+    $winPart = Get-Partition -DriveLetter $letter -ErrorAction Stop
+    $winDisk = [int]$winPart.DiskNumber
+    $sysDisk = Get-LbSystemDiskNumber -WindowsDiskNumber $winDisk
+    $disk = Get-Disk -Number $sysDisk -ErrorAction Stop
+    $parts = @(Get-Partition -DiskNumber $sysDisk -ErrorAction Stop)
     $extended = 0
     $primary = 0
     foreach ($p in $parts) {
@@ -2634,7 +2730,8 @@ function Get-LbSystemDiskInfo {
     $style = [string]$disk.PartitionStyle
     switch ($style) { '0' { $style = 'RAW' } '1' { $style = 'MBR' } '2' { $style = 'GPT' } }
     return New-Object PSObject -Property @{
-        DiskNumber     = [int]$part.DiskNumber
+        DiskNumber     = $sysDisk
+        WindowsDisk    = $winDisk
         PartitionStyle = $style
         FriendlyName   = [string]$disk.FriendlyName
         SizeGB         = [Math]::Round(([double]$disk.Size / 1GB), 1)
@@ -2655,6 +2752,10 @@ function Get-LbMbr2GptResultText {
         5 { return 'error reading the geometry and layout of the disk' }
         6 { return 'one or more volumes on the disk is encrypted' }
         7 { return 'the disk geometry and layout do not meet the requirements' }
+        8 { return 'error while creating the EFI system partition' }
+        9 { return 'error installing boot files' }
+        10 { return 'error while applying the GPT layout' }
+        100 { return 'GPT layout applied, but some boot configuration data entries could not be restored' }
         default { return ('return code ' + $Code) }
     }
 }
@@ -2670,6 +2771,8 @@ function Invoke-LbMbr2GptValidate {
     if ([string]::IsNullOrWhiteSpace($base)) { $base = Join-Path $env:TEMP 'SecureBoot2023-Logs' }
     $logDir = Join-Path $base ('mbr2gpt-' + (Get-Date).ToString('yyyyMMdd-HHmmss'))
     try { New-Item -ItemType Directory -Path $logDir -Force -ErrorAction Stop | Out-Null } catch { $logDir = '' }
+    # $DiskNumber is the system disk, the one the printed "mbr2gpt /convert /allowFullOS"
+    # step converts (no /disk means the system disk), so validation and conversion agree.
     $argList = @('/validate', ('/disk:' + $DiskNumber), '/allowFullOS')
     if ($logDir) { $argList += ('/logs:"' + $logDir + '"') }
     $r = Invoke-ToolkitProcessWithActivity -FilePath $exe -ArgumentList ($argList -join ' ') -Label 'mbr2gpt /validate (read-only)'
@@ -2741,6 +2844,9 @@ function Invoke-LegacyBiosReadiness {
     Set-ToolkitActivityStep -Step 3 -Label 'System disk layout and mbr2gpt validation' -Percent 40
     $disk = Get-LbSystemDiskInfo
     Write-Host ('[3/4] System disk         : disk ' + $disk.DiskNumber + ', ' + $disk.FriendlyName + ', ' + $disk.SizeGB + ' GB, ' + $disk.PartitionStyle + ', ' + $disk.PartitionCount + ' partitions')
+    if ([int]$disk.WindowsDisk -ne [int]$disk.DiskNumber) {
+        Write-Host ('      Windows is on disk ' + $disk.WindowsDisk + ', but the active system partition is on disk ' + $disk.DiskNumber + '. mbr2gpt converts disk ' + $disk.DiskNumber + '.') -ForegroundColor Yellow
+    }
     $needsConvert = ($disk.PartitionStyle -eq 'MBR')
     $blocker = $false
     if ($disk.PartitionStyle -eq 'GPT') {
@@ -2762,6 +2868,10 @@ function Invoke-LegacyBiosReadiness {
             Write-Host '      mbr2gpt validation : PASSED (no changes made)' -ForegroundColor Green
         } else {
             Write-Host ('      mbr2gpt validation : FAILED, ' + $v.Detail) -ForegroundColor Red
+            if ($v.ExitCode -eq 6) {
+                Write-Host '      Microsoft Learn: mbr2gpt converts a BitLocker disk only while protection is suspended.' -ForegroundColor Yellow
+                Write-Host ('      Suspend it (manage-bde -protectors -disable ' + $env:SystemDrive + '), then run this check again.') -ForegroundColor Yellow
+            }
             $blocker = $true
         }
         if ($v.LogDir) {
@@ -2793,7 +2903,7 @@ function Invoke-LegacyBiosReadiness {
 # >>> COMPONENT components/SecureBoot-Entry.ps1
 # ============================================================================
 # Component : SecureBoot-Entry
-# Version   : 4.2.0
+# Version   : 4.3.0
 # Requires  : Windows PowerShell 5.1, Set-StrictMode 2.0 safe
 # Depends on: every other component embedded in the launcher
 # Purpose   : One entry point for all four Secure Boot launchers. It sets the
