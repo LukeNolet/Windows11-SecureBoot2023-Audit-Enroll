@@ -13,7 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   view, so a 32-bit PowerShell host sees the real `CurrentVersion` and servicing keys),
   Toolkit-Activity 1.0.1 (79-column status line when the host reports no width),
   Toolkit-Confirm 1.0.1 (title and taskbar show "waiting for input" during the typed
-  confirmation), Toolkit-MemoryCheck comment wording matched to Microsoft Learn.
+  confirmation), Toolkit-MemoryCheck 1.0.1 (comment wording matched to Microsoft Learn).
 
 ## [4.0.0] - 2026-12-01
 
