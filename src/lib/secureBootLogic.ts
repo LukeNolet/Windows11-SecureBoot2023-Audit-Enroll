@@ -55,8 +55,8 @@ export function resolveTrackByBuild(buildInput: string | number): TrackResolutio
       osFamily: approxVer,
       auditScriptId: 'check-main',
       updateScriptId: 'update-main',
-      auditPath: 'scripts\\Check-SecureBoot2023.cmd',
-      updatePath: 'scripts\\Update-SecureBoot.cmd',
+      auditPath: 'Check-SecureBoot2023.cmd',
+      updatePath: 'Update-SecureBoot.cmd',
       winCsFlagsSupported: true,
       exitCodeIfWrongTrack: 11,
       notes:
@@ -72,8 +72,8 @@ export function resolveTrackByBuild(buildInput: string | number): TrackResolutio
       osFamily: family,
       auditScriptId: 'check-compat',
       updateScriptId: 'update-compat',
-      auditPath: 'scripts\\compat\\Check-SecureBoot2023-Compat.cmd',
-      updatePath: 'scripts\\compat\\Update-SecureBoot-Compat.cmd',
+      auditPath: 'Check-SecureBoot2023-Compat.cmd',
+      updatePath: 'Update-SecureBoot-Compat.cmd',
       winCsFlagsSupported: false,
       exitCodeIfWrongTrack: 11,
       notes:

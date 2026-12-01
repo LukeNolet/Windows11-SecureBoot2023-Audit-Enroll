@@ -59,7 +59,7 @@ export function OverviewView({
       <section className="space-y-5">
         <div className="flex flex-col gap-2">
           <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
-            <span>Release 3.1.0</span>
+            <span>Release 4.0.0</span>
             <span aria-hidden="true">·</span>
             <span>Pure ASCII CRLF Polyglot (.cmd + PowerShell 5.1)</span>
             <span aria-hidden="true">·</span>
@@ -340,7 +340,7 @@ export function OverviewView({
       <section className="bg-white border border-slate-200 rounded-lg p-6 space-y-4">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div>
-            <h2 className="text-base font-semibold text-slate-900">7-Check Enrollment Sequence (v3.1.0 Safety Order)</h2>
+            <h2 className="text-base font-semibold text-slate-900">7-Check Enrollment Sequence (v4.0.0 Safety Order)</h2>
             <p className="mt-1 text-xs text-slate-600">
               Checks 1–5 are strictly read-only. BitLocker suspension (Check 6) only runs after every hardware, payload, reboot, mode, and AC power check passes.
             </p>

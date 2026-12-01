@@ -5,7 +5,34 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [4.0.0] - 2026-12-01
+
+### Changed (breaking)
+- **Scripts moved to the repository root.** `scripts\` and `scripts\compat\` are gone. The four main scripts are now `Check-SecureBoot2023.cmd`, `Check-SecureBoot2023-Compat.cmd`, `Update-SecureBoot.cmd` and `Update-SecureBoot-Compat.cmd` in the root. Main and compat stay separate files.
+- **Legacy BIOS (CSM) now exits `3` in the check scripts** (was `1`, which clashed with the shared "error" code) and points to the new Legacy BIOS readiness check.
+- **Typed confirmation before any change.** The update scripts now show exactly what they will change and continue only when the operator types `APPLY`. Cancel exits `6`. The BitLocker suspension, registry write and scheduled task now all happen after this confirmation.
+- **Logs are written by default** to `logs\` next to the script (or `%PUBLIC%\Documents\SecureBoot2023-Logs`). Use `/NoLog` to turn this off.
+
+### Added
+- `legacy-bios\Check-LegacyBios-UefiReadiness.cmd`: read-only check for PCs that boot in Legacy BIOS mode. Checks boot mode, Windows version, system disk layout, runs `mbr2gpt /validate /allowFullOS`, checks BitLocker and lists the steps to UEFI and Secure Boot. Exit `0` ready, `1` error, `2` blocker.
+- Running indicator from the shared `Toolkit-Activity` component: window-title heartbeat with elapsed time and percent, taskbar progress, and `WAITING FOR INPUT` while a prompt waits.
+- Free-memory warning at start (256 MB minimum, 512 MB recommended). It never blocks.
+- `/NonInteractive` on the update scripts now runs the read-only pre-flight checks and stops before any change.
+- `components\` source folder with `tools/sync-components.mjs`; CI fails when the code embedded in a `.cmd` differs from `components\`.
+- `GEMINI.md` with rules for AI assistants that regenerate docs, images or the web app.
+- 32-bit Windows PowerShell 5.1 run in the Windows CI job.
+
+### Fixed
+- Legacy BIOS PCs were reported as "UEFI with Secure Boot off" when the `SecureBoot\State` key existed. `PEFirmwareType` is now read first.
+- Event and registry wording checked against Microsoft documentation: `ConfidenceLevel` label, event IDs 1797 and 1798 added, event 1800 (restart needed) within 14 days now counts as staged.
+- Removed a read of an undocumented `DeviceAttributes` value; firmware details now come from `Win32_BIOS` with a registry fallback.
+- Replaced made-up abbreviations in output (3P, OptROM, AV/EDR, Tamper Prot and others) with plain words.
+- `manage-bde.exe` and `schtasks.exe` now run through the shared native-command helper with exit-code checks.
+
+### Removed
+- Duplicated console-guard and exit-wait code in each script, replaced by the shared session guards, log and scrollback components.
+
+### Earlier unreleased changes included in 4.0.0
 
 ### Changed
 - **Shared launcher (LAUNCHER v1):** the `.cmd` launcher part of every script is now the shared block from [Powershell-sub-components](https://github.com/LukeNolet/Powershell-sub-components-/tree/main/launcher), byte-identical across all five toolkit repos and kept in sync by `tools/sync-launcher.mjs`. Per-script settings live in `TOOL_*` variables above the block, and a `:TOOL_ADAPTER` section maps the shared `TOOLKIT_*` variables to the names the payload already reads, so the PowerShell payload is unchanged.
@@ -14,7 +41,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Crash-safe scroll restore:** if PowerShell ends while the no-scroll screen is active, the launcher leaves the alternate screen and reprints the captured output (`TOOLKIT_REPLAY_FILE`) so it can be scrolled and copied.
 - **PR check:** new `.github/workflows/verify-toolkit.yml` runs `tools/verify-toolkit.mjs` (ASCII/CRLF, launcher block identical to `tools/launcher-block.cmd`, version agreement, known-bad patterns) and `tools/Test-ToolkitLaunchers.ps1` on Windows (`/?` smoke test, payload and `.ps1` parse under PowerShell 5.1 and 7) on every pull request.
 - **Launcher fixes from the review:** admin fallback now uses the real High integrity SID `S-1-16-12288` (was `S-1-5-16-12288`), and the payload marker is now the shared `#===PS1_START===` (was `::___PS_BEGIN___`). All four scripts stay on Windows PowerShell 5.1 (`TOOL_PS5_ONLY=1`) and keep UAC default **No**.
-- **Exit codes:** a missing payload marker now exits `1` (was `99`). The audit and enrollment codes `3`-`20` are unchanged. The audit scripts still use `1` for Legacy BIOS / CSM; moving that to a `3`+ code is a payload change left for a later release.
+- **Exit codes:** a missing payload marker now exits `1` (was `99`). The audit and enrollment codes `3`-`20` are unchanged. Legacy BIOS / CSM moved to exit `3` in this release.
 
 ## [3.1.0] - 2026-11-30
 

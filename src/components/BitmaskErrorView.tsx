@@ -36,7 +36,7 @@ export function BitmaskErrorView() {
       <div className="flex flex-col gap-1">
         <h1 className="text-2xl font-bold tracking-tight text-slate-900">Bitmask &amp; Error Decoder</h1>
         <p className="text-sm text-slate-600">
-          Decode <code className="text-xs bg-slate-100 px-1.5 py-0.5 rounded text-slate-800">AvailableUpdates</code> DWORD flags and <code className="text-xs bg-slate-100 px-1.5 py-0.5 rounded text-slate-800">UEFICA2023Error</code> codes using the exact unsigned 32-bit logic implemented in v3.1.0.
+          Decode <code className="text-xs bg-slate-100 px-1.5 py-0.5 rounded text-slate-800">AvailableUpdates</code> DWORD flags and <code className="text-xs bg-slate-100 px-1.5 py-0.5 rounded text-slate-800">UEFICA2023Error</code> codes using the exact unsigned 32-bit logic implemented in v4.0.0.
         </p>
       </div>
 

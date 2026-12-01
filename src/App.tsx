@@ -117,7 +117,7 @@ export function App() {
         </nav>
 
         <div className="p-4 border-t border-slate-200 text-xs text-slate-500 space-y-1">
-          <div className="font-medium text-slate-700">Toolkit v3.1.0</div>
+          <div className="font-medium text-slate-700">Toolkit v4.0.0</div>
           <div>PowerShell 5.1 · StrictMode 2.0</div>
         </div>
       </aside>

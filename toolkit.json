@@ -1,11 +1,18 @@
 {
   "tool": "Windows 10/11 UEFI Secure Boot 2023 Audit & Enroll",
   "launcherFiles": [
-    "scripts/Check-SecureBoot2023.cmd",
-    "scripts/Update-SecureBoot.cmd",
-    "scripts/compat/Check-SecureBoot2023-Compat.cmd",
-    "scripts/compat/Update-SecureBoot-Compat.cmd"
+    "Check-SecureBoot2023.cmd",
+    "Check-SecureBoot2023-Compat.cmd",
+    "Update-SecureBoot.cmd",
+    "Update-SecureBoot-Compat.cmd",
+    "legacy-bios/Check-LegacyBios-UefiReadiness.cmd"
   ],
-  "versionFiles": ["CHANGELOG.md", "package.json"],
-  "ignore": ["node_modules/", "dist/"]
+  "versionFiles": [
+    "CHANGELOG.md",
+    "package.json"
+  ],
+  "ignore": [
+    "node_modules/",
+    "dist/"
+  ]
 }
