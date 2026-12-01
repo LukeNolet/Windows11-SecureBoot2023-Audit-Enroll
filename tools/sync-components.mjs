@@ -2,6 +2,9 @@
 /**
  * sync-components.mjs - embed PowerShell component files into standalone .cmd payloads.
  *
+ * Source of truth: github.com/LukeNolet/Powershell-sub-components- tools/sync-components.mjs
+ * (first written in Windows11-SecureBoot2023-Audit-Enroll PR #2).
+ *
  * A standalone toolkit .cmd must run as a single file, so every component it needs is
  * pasted into its embedded PowerShell payload between two marker lines:
  *

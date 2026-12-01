@@ -1,17 +1,19 @@
 # ============================================================================
 # Component : SecureBoot-Enroll
-# Version   : 4.1.0
+# Version   : 4.2.0
 # Requires  : Windows PowerShell 5.1, Set-StrictMode 2.0 safe
 # Depends on: SecureBoot-Common.ps1, components/shared/Toolkit-SafeHelpers.ps1,
-#             Toolkit-Confirm.ps1 (Read-ToolkitTypedConfirmation; APPLY, and
-#             CONTINUE on battery), Toolkit-PendingReboot.ps1,
-#             Toolkit-PowerSource.ps1
+#             Toolkit-Confirm.ps1 (Read-ToolkitTypedConfirmation: APPLY for the
+#             registry and task, SUSPEND for BitLocker, CONTINUE to go on
+#             despite a battery, unknown power or unknown BitLocker warning),
+#             Toolkit-PendingReboot.ps1, Toolkit-PowerSource.ps1
 # Purpose   : Guided Secure Boot 2023 certificate enrollment. Read-only gates
 #             run first (UEFI, Secure Boot, SetupMode, task and payload,
 #             pending restart, firmware age, power, BitLocker plan). Nothing is
-#             changed until the operator types APPLY. Then BitLocker is
-#             suspended if needed, AvailableUpdates is staged and the
-#             Secure-Boot-Update task is started.
+#             changed until the operator types APPLY (and SUSPEND when
+#             BitLocker is on). Then BitLocker is suspended if needed,
+#             AvailableUpdates is staged and the Secure-Boot-Update task is
+#             started.
 # Docs      : support.microsoft.com "Registry key updates for Secure Boot:
 #             Windows devices with IT-managed updates"; KB5016061 (events);
 #             learn.microsoft.com Suspend-BitLocker / manage-bde -protectors.
@@ -305,12 +307,17 @@ function Invoke-BitLockerSafetyGate {
 
     if ($bl.State -eq 'Unknown') {
         Write-Host ('[WARNING] Could not verify BitLocker / Device Encryption state (' + $bl.Detail + ').') -ForegroundColor Yellow
-        if (-not (Read-YesNoPrompt -Prompt 'Confirm BitLocker/Device Encryption is OFF or SUSPENDED and your Recovery Key is backed up?')) {
+        # Standard word for going on despite a warning (shared Toolkit-Confirm)
+        $ok = Read-ToolkitTypedConfirmation -Word 'CONTINUE' -Prompt 'BitLocker state is unknown. Continue anyway' -Details @(
+            ('Check it first with: manage-bde -status ' + $env:SystemDrive),
+            'Type CONTINUE only if BitLocker / Device Encryption is OFF or SUSPENDED and the Recovery Key is backed up.'
+        )
+        if (-not $ok) {
             Write-Host '[ABORTED] Verify BitLocker status manually before proceeding.' -ForegroundColor Yellow
             $script:ExitCode = 2
             return New-Object PSObject -Property @{ Passed = $false; SuspendMode = 'None' }
         }
-        Write-Host '[CONFIRMED] Operator confirmed BitLocker / Recovery Key safety.' -ForegroundColor Cyan
+        Write-Host '[CONFIRMED] Operator typed CONTINUE with an unknown BitLocker state.' -ForegroundColor Cyan
         return New-Object PSObject -Property @{ Passed = $true; SuspendMode = 'UnknownConfirmed'; RebootCount = 0; NeedsSuspend = $false }
     }
 
@@ -414,12 +421,15 @@ function Invoke-PowerSourceGate {
         Write-Host ''
         return $true
     }
-    if (-not (Read-YesNoPrompt -Prompt 'The power source could not be detected. Is this PC connected to AC power or a UPS?')) {
+    $ok = Read-ToolkitTypedConfirmation -Word 'CONTINUE' -Prompt 'The power source could not be detected. Continue anyway' -Details @(
+        'Type CONTINUE only if the PC is on mains power or a UPS and will stay on it through the next restart.'
+    )
+    if (-not $ok) {
         Write-Host '[ABORTED] Connect reliable AC power and re-run this script.' -ForegroundColor Yellow
         $script:ExitCode = 6
         return $false
     }
-    Write-Host '[CONFIRMED] Operator confirmed AC power is connected.' -ForegroundColor Green
+    Write-Host '[CONFIRMED] Operator typed CONTINUE with an unknown power source.' -ForegroundColor Yellow
     Write-Host ''
     return $true
 }
@@ -562,8 +572,9 @@ function Invoke-AvailableUpdatesStaging {
 }
 
 function Confirm-SbEnrollment {
-    # Typed confirmation before the first change (BitLocker suspension, registry write,
-    # scheduled task). Anything other than the exact word cancels with exit code 6.
+    # Typed confirmation before the first change: APPLY for the registry write and the
+    # scheduled task, then SUSPEND when BitLocker must be suspended. Anything other than
+    # the exact word cancels with exit code 6 and nothing is changed.
     param(
         [Parameter(Mandatory = $true)]
         $Mode,
@@ -580,11 +591,14 @@ function Confirm-SbEnrollment {
     Write-Host '  - Start the \Microsoft\Windows\PI\Secure-Boot-Update scheduled task' -ForegroundColor White
     Write-Host '  Firmware (UEFI) variables are written by Windows during the next restarts.' -ForegroundColor Gray
     Write-Host '----------------------------------------------------------------------------' -ForegroundColor Yellow
-    Set-ToolkitActivityWaiting -Waiting $true
-    try {
-        $ok = Read-ToolkitTypedConfirmation -Word 'APPLY' -Prompt 'Type APPLY and press ENTER to make these changes (anything else cancels)'
-    } finally {
-        Set-ToolkitActivityWaiting -Waiting $false
+    # Read-ToolkitTypedConfirmation sets the "waiting for input" state itself (Toolkit-Confirm 1.0.1)
+    $ok = Read-ToolkitTypedConfirmation -Word 'APPLY' -Prompt 'Type APPLY and press ENTER to make these changes (anything else cancels)'
+    if ($ok -and $BitLockerPlan.NeedsSuspend) {
+        # BitLocker suspension is its own risky step, with its own standard word
+        $ok = Read-ToolkitTypedConfirmation -Word 'SUSPEND' -Prompt ('Type SUSPEND and press ENTER to suspend BitLocker on ' + $env:SystemDrive + ' (anything else cancels)') -Details @(
+            $(if ([int]$BitLockerPlan.RebootCount -eq 2) { 'Protection resumes by itself after 2 restarts.' } else { ('Protection stays off until you run: manage-bde -protectors -enable ' + $env:SystemDrive) }),
+            'Keep the Recovery Key at hand in case the PC asks for it anyway.'
+        )
     }
     if (-not $ok) {
         Write-Host '[CANCELLED] Nothing was changed.' -ForegroundColor Yellow

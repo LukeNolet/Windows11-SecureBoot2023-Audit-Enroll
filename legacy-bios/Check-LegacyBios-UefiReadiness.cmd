@@ -1,6 +1,6 @@
 @echo off
 setlocal EnableExtensions DisableDelayedExpansion
-:: Version : 4.1.0
+:: Version : 4.2.0
 :: Target  : Windows 10 1703 and newer, Windows 11, booted in Legacy BIOS (CSM) mode
 :: Role    : Legacy BIOS to UEFI readiness check (read-only, changes nothing)
 :: Runtime : Windows PowerShell 5.1 (TOOL_PS5_ONLY=1)
@@ -9,8 +9,8 @@ setlocal EnableExtensions DisableDelayedExpansion
 ::           node tools/sync-components.mjs. Edit components\, not this file.
 :: ---- TOOL CONFIG (read by the shared launcher block below) ---------------
 set "TOOL_NAME=Legacy BIOS to UEFI Readiness Check"
-set "TOOL_VERSION=4.1.0"
-set "TOOL_TITLE=Legacy BIOS to UEFI Readiness Check (v4.1.0)"
+set "TOOL_VERSION=4.2.0"
+set "TOOL_TITLE=Legacy BIOS to UEFI Readiness Check (v4.2.0)"
 set "TOOL_ADMIN_REASON=Administrator rights are needed to read the disk layout, run mbr2gpt /validate"
 set "TOOL_ADMIN_REASON2=and read BitLocker. Nothing is changed."
 set "TOOL_UAC_DEFAULT=Y"
@@ -2229,7 +2229,7 @@ function Stop-ToolkitLog {
 # >>> COMPONENT components/SecureBoot-Common.ps1
 # ============================================================================
 # Component : SecureBoot-Common
-# Version   : 4.1.0
+# Version   : 4.2.0
 # Requires  : Windows PowerShell 5.1, Set-StrictMode 2.0 safe
 # Depends on: components/shared/Toolkit-SafeHelpers.ps1, Toolkit-SessionGuards.ps1,
 #             Toolkit-Activity.ps1
@@ -2596,7 +2596,7 @@ function Write-SbBanner {
 # >>> COMPONENT components/LegacyBios-Readiness.ps1
 # ============================================================================
 # Component : LegacyBios-Readiness
-# Version   : 4.1.0
+# Version   : 4.2.0
 # Requires  : Windows PowerShell 5.1, Set-StrictMode 2.0 safe
 # Depends on: SecureBoot-Common.ps1, components/shared/Toolkit-SafeHelpers.ps1,
 #             Toolkit-Activity.ps1 (Invoke-ToolkitProcessWithActivity)
@@ -2793,7 +2793,7 @@ function Invoke-LegacyBiosReadiness {
 # >>> COMPONENT components/SecureBoot-Entry.ps1
 # ============================================================================
 # Component : SecureBoot-Entry
-# Version   : 4.1.0
+# Version   : 4.2.0
 # Requires  : Windows PowerShell 5.1, Set-StrictMode 2.0 safe
 # Depends on: every other component embedded in the launcher
 # Purpose   : One entry point for all four Secure Boot launchers. It sets the
