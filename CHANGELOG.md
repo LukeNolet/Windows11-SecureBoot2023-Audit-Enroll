@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- PowerShell 7 installed from the Microsoft Store (MSIX, under `WindowsApps`) was reported as not
+  installed, and the launcher ignored it and ran Windows PowerShell 5.1, because only the MSI path
+  `%ProgramFiles%\PowerShell\7\pwsh.exe` was checked. The launcher block now tries the MSI path, the
+  Store execution alias, `where.exe` on the alias folder and the Store package folder; the shared
+  `Toolkit-DependencyCheck` 1.2.0 also tries `Get-Command pwsh` and `Get-AppxPackage`, and reports where
+  PowerShell 7 was found (`MSI`, `PATH`, `Store`). The install advice no longer adds
+  `--installer-type wix` (it would add a second copy next to the Store one). Synced from
+  Powershell-sub-components- 1.9.2.
+
 ### Changed
 - Every previously empty `catch` in the tool modules now writes a debug line (function name and error message) to the log in the script folder, so swallowed errors are visible when diagnosing. No change to what the script does or shows.
 

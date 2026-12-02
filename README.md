@@ -269,7 +269,7 @@ Before anything is read or changed, all three scripts check that this PC can run
 | `Get-CimInstance` (all), `Get-ScheduledTask` and `Start-ScheduledTask` (Update) | Stops, exit `1` | `/ForcePS5` under PowerShell 7, otherwise repair Windows |
 | `Confirm-SecureBootUEFI`, `Get-SecureBootUEFI`, `Get-Tpm`, `Get-BitLockerVolume` | Warning; the registry fallbacks are used | none needed |
 | 32-bit PowerShell on 64-bit Windows | Warning | Start from the `.cmd`, which opens 64-bit PowerShell |
-| PowerShell 7 | Information, or a warning when the installed 7.x is out of support | Whether it can be installed safely and the exact command; optional, the scripts use Windows PowerShell 5.1 |
+| PowerShell 7 | Information, or a warning when the installed 7.x is out of support | Whether it can be installed safely and the exact command; optional, the scripts use Windows PowerShell 5.1. PowerShell 7 counts as installed whether it came from the MSI or the Microsoft Store: the launcher and the check look at the MSI path, the Store alias and package, and `pwsh` on `PATH`, and the report says which one was found. |
 
 The Main and Compat editions stay separate: running the wrong one still ends with exit
 code `11` and names the right script.
