@@ -1,6 +1,6 @@
 @echo off
 setlocal EnableExtensions DisableDelayedExpansion
-:: Version : 4.3.1
+:: Version : 4.4.0
 :: Target  : Windows 10 1703 and newer, Windows 11, booted in Legacy BIOS (CSM) mode
 :: Role    : Legacy BIOS to UEFI readiness check (read-only, changes nothing)
 :: Runtime : Windows PowerShell 5.1 (TOOL_PS5_ONLY=1)
@@ -9,8 +9,8 @@ setlocal EnableExtensions DisableDelayedExpansion
 ::           node tools/sync-components.mjs. Edit components\, not this file.
 :: ---- TOOL CONFIG (read by the shared launcher block below) ---------------
 set "TOOL_NAME=Legacy BIOS to UEFI Readiness Check"
-set "TOOL_VERSION=4.3.1"
-set "TOOL_TITLE=Legacy BIOS to UEFI Readiness Check (v4.3.1)"
+set "TOOL_VERSION=4.4.0"
+set "TOOL_TITLE=Legacy BIOS to UEFI Readiness Check (v4.4.0)"
 set "TOOL_ADMIN_REASON=Administrator rights are needed to read the disk layout, run mbr2gpt /validate"
 set "TOOL_ADMIN_REASON2=and read BitLocker. Nothing is changed."
 set "TOOL_UAC_DEFAULT=Y"
@@ -135,6 +135,16 @@ if not exist "%PS5_EXE%" (
     exit /b 1
 )
 
+:: 0. FIND WINDOWS TERMINAL ONCE (the elevation below and the handoff after it both use it;
+:: /NoWT and /NonInteractive never look for it)
+set "TK_WT_EXE="
+if "%TOOLKIT_SKIP_WT_PROMPT%"=="1" goto TK_WT_FOUND
+if "%TOOLKIT_NONINTERACTIVE%"=="1" goto TK_WT_FOUND
+if exist "%LOCALAPPDATA%\Microsoft\WindowsApps\wt.exe" set "TK_WT_EXE=%LOCALAPPDATA%\Microsoft\WindowsApps\wt.exe"
+if not defined TK_WT_EXE if exist "%PF64%\Windows Terminal\wt.exe" set "TK_WT_EXE=%PF64%\Windows Terminal\wt.exe"
+if not defined TK_WT_EXE if exist "%LOCALAPPDATA%\Programs\Windows Terminal\wt.exe" set "TK_WT_EXE=%LOCALAPPDATA%\Programs\Windows Terminal\wt.exe"
+:TK_WT_FOUND
+
 :: 1. ADMINISTRATOR CHECK (fltmc, then High / System integrity SID)
 set "IS_ADMIN=0"
 "%SYS_DIR%\fltmc.exe" >nul 2>&1
@@ -168,7 +178,12 @@ if not "%ERRORLEVEL%"=="1" (
 "%PS5_EXE%" -NoProfile -ExecutionPolicy Bypass -Command ^
   "Set-StrictMode -Version 2.0; $sp = $env:SCRIPT_PATH; if ([string]::IsNullOrWhiteSpace($sp) -or -not (Test-Path -LiteralPath $sp) -or $sp.IndexOf([char]34) -ge 0) { exit 1 }; $q = [char]34; $inner = $q + $sp + $q + $env:TK_FWD;" ^
   "if ($env:TOOLKIT_SKIP_WT_PROMPT -eq '1') { $inner += ' /NoWT' }; if (-not [string]::IsNullOrEmpty($env:TOOLKIT_POSITIONAL1)) { $inner += ' ' + $q + $env:TOOLKIT_POSITIONAL1 + $q + $env:TOOLKIT_POSITIONAL_REST };" ^
-  "$cmdExe = Join-Path ([Environment]::SystemDirectory) 'cmd.exe';" ^
+  "$cmdExe = Join-Path ([Environment]::SystemDirectory) 'cmd.exe'; $wt = [string]$env:TK_WT_EXE;" ^
+  "if ($wt.Length -gt 0) { try { $tt = [string]$env:TOOL_TITLE; if ([string]::IsNullOrWhiteSpace($tt)) { $tt = 'Toolkit' }; $rest = [string]$env:TK_FWD + ' ' + [string]$env:TOOLKIT_POSITIONAL1 + [string]$env:TOOLKIT_POSITIONAL_REST;" ^
+  "$same = @([Security.Principal.WindowsIdentity]::GetCurrent().Groups | Where-Object { $_.Value -eq 'S-1-5-32-544' }).Count -gt 0;" ^
+  "if ($same -and $sp -notmatch '[;\x5E&|<>\x25!\x22]' -and $rest -notmatch '[;\x5E&|<>\x25!]' -and $tt -notmatch '[;\x22]') { $a = ' /NoWT' + $env:TK_FWD; if (-not [string]::IsNullOrEmpty($env:TOOLKIT_POSITIONAL1)) { $a += ' ' + $q + $env:TOOLKIT_POSITIONAL1 + $q + $env:TOOLKIT_POSITIONAL_REST };" ^
+  "$argStr = '-w new new-tab --title ' + $q + $tt + $q + ' -- ' + $q + $cmdExe + $q + ' /d /c call ' + $q + $sp + $q + $a;" ^
+  "Start-Process -FilePath $wt -ArgumentList $argStr -WorkingDirectory ([Environment]::SystemDirectory) -Verb RunAs -ErrorAction Stop; Write-Host '[INFO] Opened an elevated Windows Terminal window. This window can be closed.'; exit 0 } } catch { $w = $_.Exception; if (($w -is [System.ComponentModel.Win32Exception]) -and $w.NativeErrorCode -eq 1223) { exit 1223 } } };" ^
   "try { $p = Start-Process -FilePath $cmdExe -ArgumentList ('/d /c ' + $q + $inner + $q) -WorkingDirectory ([Environment]::SystemDirectory) -Verb RunAs -PassThru -ErrorAction Stop } catch { exit 1223 };" ^
   "if ($null -eq $p) { exit 0 }; try { $null = $p.Handle; Write-Host '[INFO] Running in the elevated window. This window closes when it finishes.'; $p.WaitForExit(); $c = $p.ExitCode } catch { $c = 0 }; if ($null -eq $c -or [int]$c -eq 1223) { $c = 1 }; exit [int]$c"
 set "TK_ELEV_EXIT=%ERRORLEVEL%"
@@ -186,10 +201,6 @@ exit /b %TK_ELEV_EXIT%
 if defined WT_SESSION goto TK_WT_DONE
 if "%TOOLKIT_SKIP_WT_PROMPT%"=="1" goto TK_WT_DONE
 if "%TOOLKIT_NONINTERACTIVE%"=="1" goto TK_WT_DONE
-set "TK_WT_EXE="
-if exist "%LOCALAPPDATA%\Microsoft\WindowsApps\wt.exe" set "TK_WT_EXE=%LOCALAPPDATA%\Microsoft\WindowsApps\wt.exe"
-if not defined TK_WT_EXE if exist "%PF64%\Windows Terminal\wt.exe" set "TK_WT_EXE=%PF64%\Windows Terminal\wt.exe"
-if not defined TK_WT_EXE if exist "%LOCALAPPDATA%\Programs\Windows Terminal\wt.exe" set "TK_WT_EXE=%LOCALAPPDATA%\Programs\Windows Terminal\wt.exe"
 if not defined TK_WT_EXE goto TK_WT_DONE
 :: Always System32\cmd.exe inside 64-bit wt.exe, '--' separator, refuse wt/cmd metacharacters
 "%PS5_EXE%" -NoProfile -ExecutionPolicy Bypass -Command ^
@@ -262,7 +273,7 @@ $ErrorActionPreference = 'Stop'
 # >>> COMPONENT components/shared/Toolkit-SafeHelpers.ps1
 # ============================================================================
 # Component : Toolkit-SafeHelpers
-# Version   : 1.1.0
+# Version   : 1.2.0
 # Requires  : Windows PowerShell 5.1 or PowerShell 7.x, Set-StrictMode 2.0 safe
 # Depends on: nothing
 # Purpose   : Small StrictMode-safe building blocks used by every tool.
@@ -277,6 +288,9 @@ $ErrorActionPreference = 'Stop'
 #               Get-ToolkitRegValue         - read one registry value or a default
 #               Get-ToolkitRegistryItem     - all values of a key, 64-bit view (1.1.0)
 #               Test-ToolkitRegistryKey     - key exists, 64-bit view (1.1.0)
+#             1.2.0: Invoke-ToolkitNativeCommand writes the command line, exit code,
+#             duration and output size to the run log (Write-ToolkitTrace from
+#             Toolkit-Log, when that component is present; nothing is shown on screen).
 #             1.1.0: a 32-bit PowerShell on 64-bit Windows sees HKLM\SOFTWARE
 #             through WOW6432Node, where CurrentVersion lacks values such as
 #             UBR and InstallDate and the servicing keys do not exist. The two
@@ -325,6 +339,7 @@ function Invoke-ToolkitNativeCommand {
     $prevEap = $ErrorActionPreference
     $lines = New-Object System.Collections.Generic.List[string]
     $code = -1
+    $sw = [System.Diagnostics.Stopwatch]::StartNew()
     try {
         $ErrorActionPreference = 'Continue'
         $rawOut = @(& $FilePath @Arguments 2>&1)
@@ -339,6 +354,9 @@ function Invoke-ToolkitNativeCommand {
         if ($code -eq 0 -or $code -eq -1) { $code = 1 }
     } finally {
         $ErrorActionPreference = $prevEap
+    }
+    if (Test-Path -LiteralPath 'Function:\Write-ToolkitTrace') {
+        Write-ToolkitTrace 'CMD' ($FilePath + ' ' + ($Arguments -join ' ') + ' => exit ' + $code + ', ' + $lines.Count + ' line(s), ' + [int]$sw.Elapsed.TotalMilliseconds + ' ms')
     }
     return [PSCustomObject]@{
         ExitCode = $code
@@ -1380,10 +1398,12 @@ function Exit-ToolkitSessionGuards {
 # >>> COMPONENT components/shared/Toolkit-Activity.ps1
 # ============================================================================
 # Component : Toolkit-Activity
-# Version   : 1.0.3
+# Version   : 1.1.0
 # Requires  : Windows PowerShell 5.1 or PowerShell 7.x, Set-StrictMode 2.0 safe
 # Depends on: optional console/Toolkit-SessionGuards.ps1 (Set-ToolkitTaskbarProgress,
-#             used for the Windows Terminal tab/taskbar indicator when loaded)
+#             used for the Windows Terminal tab/taskbar indicator when loaded);
+#             optional logging/Toolkit-Log.ps1 (1.1.0: every step is also written to
+#             the run log through Write-ToolkitTrace, never on screen)
 # Purpose   : Show that a tool is running and how far it has got WITHOUT
 #             Write-Progress. Write-Progress draws a block at the top of the
 #             window that does not survive the no-scroll alternate buffer,
@@ -1622,6 +1642,9 @@ function Set-ToolkitActivityStep {
     }
     Write-Host ''
     Write-Host ($head + $Label) -ForegroundColor Cyan
+    if (Test-Path -LiteralPath 'Function:\Write-ToolkitTrace') {
+        Write-ToolkitTrace 'STEP' ('step ' + $Step + '/' + $st.Total + ': ' + $Label)
+    }
     Update-ToolkitActivityTaskbar
 }
 
@@ -2150,31 +2173,107 @@ function Test-ToolkitFreeMemory {
 # >>> COMPONENT components/shared/Toolkit-Log.ps1
 # ============================================================================
 # Component : Toolkit-Log
-# Version   : 1.0.1
+# Version   : 1.1.0
 # Requires  : Windows PowerShell 5.1 or PowerShell 7.x, Set-StrictMode 2.0 safe
 # Depends on: nothing
-# Purpose   : Default UTF-8 (no BOM) debug log + Start-Transcript, opt-out with
-#             $env:TOOLKIT_NO_LOG = '1' (/NoLog). Log folder candidates, first
-#             writable wins: <PreferredDir>\logs, %PUBLIC%\Documents\<FallbackFolderName>,
-#             %TEMP%\<FallbackFolderName>.
-#               Initialize-ToolkitLog   - create log + start transcript, returns log path
+# Purpose   : Very verbose run log kept in a folder next to the script, never shown
+#             in the terminal. Opt-out with $env:TOOLKIT_NO_LOG = '1' (/NoLog).
+#             Folder: <PreferredDir>\logs (the script's own folder) and nowhere else;
+#             when it cannot be written, logging is off and one warning line says so.
+#             Per run: <Prefix>_Debug_<computer>_<time>.log (every trace line) and
+#             <Prefix>_Transcript_<computer>_<time>.log (what the terminal showed).
+#             The newest 20 runs per prefix are kept, older ones are deleted.
+#               Initialize-ToolkitLog   - create the log, write the environment
+#                                         snapshot, start the transcript, return the path
 #               Write-ToolkitLog        - console line (Write-Host, colored) + log line
-#               Write-ToolkitDebugOnly  - log line only
-#               Stop-ToolkitLog         - footer with exit code + Stop-Transcript
+#               Write-ToolkitDebugOnly  - log line only (kept for older callers)
+#               Write-ToolkitTrace      - log line only, with a category and the time
+#                                         since the run started: Write-ToolkitTrace 'REG' '...'
+#               Write-ToolkitError      - log an error record in full (type, message,
+#                                         inner exceptions, script stack); log only
+#               Get-ToolkitLogPath      - the current debug log path ('' when logging is off)
+#               Stop-ToolkitLog         - footer with exit code and duration + Stop-Transcript
 #             Call Stop-ToolkitLog BEFORE Exit-ToolkitAltBuffer so the replayed
 #             output is not written to the transcript a second time.
 # Source    : Write-ToolkitLog.ps1 from the Audit Mode / Sysprep repo, v3.1.0.
-#             The fallback folder name is now a parameter instead of fixed.
-#             1.0.1: Start-Transcript uses -LiteralPath. With -Path, a folder name
-#             with [ or ] (for example "Tools [2025]") is read as a wildcard and
-#             the transcript silently did not start.
+#             1.0.1: Start-Transcript uses -LiteralPath (a folder name with [ or ] is
+#             read as a wildcard with -Path).
+#             1.1.0: script-folder-only logging, environment snapshot, Write-ToolkitTrace,
+#             Write-ToolkitError, rotation. The %PUBLIC% and %TEMP% fallbacks are gone.
 # ============================================================================
 Set-StrictMode -Version 2.0
 
 $script:ToolkitLogPath        = ''
 $script:ToolkitTranscriptPath = ''
 $script:ToolkitTranscriptOn   = $false
+$script:ToolkitLogStartUtc    = [DateTime]::UtcNow
 $script:ToolkitUtf8NoBom      = New-Object System.Text.UTF8Encoding($false)
+$script:ToolkitLogKeepRuns    = 20
+
+function Add-ToolkitLogLine {
+    param([string]$Level, [string]$Message)
+    if ([string]::IsNullOrWhiteSpace($script:ToolkitLogPath)) { return }
+    try {
+        $ts = (Get-Date).ToString('yyyy-MM-dd HH:mm:ss.fff')
+        $line = '[' + $ts + '] '
+        if (-not [string]::IsNullOrEmpty($Level)) { $line += '[' + $Level + '] ' }
+        [System.IO.File]::AppendAllText($script:ToolkitLogPath, ($line + $Message + [Environment]::NewLine), $script:ToolkitUtf8NoBom)
+    } catch {}
+}
+
+function Remove-ToolkitOldLogs {
+    # Runs before the new log exists: keep one fewer so the total after this run is the limit.
+    param([string]$Dir, [string]$Prefix)
+    try {
+        foreach ($kind in @('_Debug_', '_Transcript_')) {
+            $files = @(Get-ChildItem -LiteralPath $Dir -Filter ($Prefix + $kind + '*.log') -File -ErrorAction Stop | Sort-Object LastWriteTime -Descending)
+            if ($files.Count -gt ($script:ToolkitLogKeepRuns - 1)) {
+                foreach ($f in @($files | Select-Object -Skip ($script:ToolkitLogKeepRuns - 1))) {
+                    try { [System.IO.File]::Delete($f.FullName) } catch {}
+                }
+            }
+        }
+    } catch {}
+}
+
+function Write-ToolkitEnvironmentSnapshot {
+    # Everything a support engineer asks for first, written once at the start of the log.
+    # Every read is guarded: a failing read becomes a line, never an error.
+    $snap = {
+        param([string]$Name, [scriptblock]$Read)
+        $v = ''
+        try { $v = [string](& $Read) } catch { $v = '(unavailable: ' + $_.Exception.Message + ')' }
+        Add-ToolkitLogLine 'ENV' ($Name.PadRight(16) + ': ' + $v)
+    }
+    & $snap 'Tool' { $env:TOOL_NAME + ' ' + $env:TOOL_VERSION + ' (' + $env:TOOLKIT_LAUNCHER_VERSION + ')' }
+    & $snap 'Script' { $env:SCRIPT_PATH }
+    & $snap 'Arguments' { $env:TK_FWD + ' ' + $env:TOOLKIT_TOOL_ARGS }
+    & $snap 'Process' { 'PID ' + $PID + ' | ' + [Diagnostics.Process]::GetCurrentProcess().ProcessName + ' | 64BitProcess=' + [Environment]::Is64BitProcess + ' | 64BitOS=' + [Environment]::Is64BitOperatingSystem }
+    & $snap 'PowerShell' { $PSVersionTable.PSVersion.ToString() + ' (' + $PSVersionTable.PSEdition + ') CLR ' + [Environment]::Version }
+    & $snap 'Language mode' { $ExecutionContext.SessionState.LanguageMode }
+    & $snap 'Execution policy' { (Get-ExecutionPolicy -List | ForEach-Object { [string]$_.Scope + '=' + [string]$_.ExecutionPolicy }) -join ', ' }
+    & $snap 'Culture' { [Globalization.CultureInfo]::CurrentCulture.Name + ' | UI ' + [Globalization.CultureInfo]::CurrentUICulture.Name + ' | OEM CP ' + [Console]::OutputEncoding.CodePage }
+    & $snap 'User' { $env:USERDOMAIN + '\' + $env:USERNAME + ' | SID ' + [Security.Principal.WindowsIdentity]::GetCurrent().User.Value }
+    & $snap 'Elevated' { (New-Object Security.Principal.WindowsPrincipal([Security.Principal.WindowsIdentity]::GetCurrent())).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator) }
+    & $snap 'Console' { 'WT_SESSION=' + $(if ($env:WT_SESSION) { 'yes' } else { 'no' }) + ' | input redirected=' + [Console]::IsInputRedirected + ' | output redirected=' + [Console]::IsOutputRedirected + ' | window ' + $Host.UI.RawUI.WindowSize.Width + 'x' + $Host.UI.RawUI.WindowSize.Height }
+    & $snap 'Windows' {
+        $k = Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion' -ErrorAction Stop
+        [string]$k.ProductName + ' ' + [string]$k.DisplayVersion + ' build ' + [string]$k.CurrentBuildNumber + '.' + [string]$k.UBR + ' (' + [string]$k.EditionID + ', ' + [string]$k.InstallationType + ')'
+    }
+    & $snap 'Memory' {
+        $os = Get-CimInstance -ClassName Win32_OperatingSystem -ErrorAction Stop
+        'free ' + [math]::Round($os.FreePhysicalMemory / 1024) + ' MB of ' + [math]::Round($os.TotalVisibleMemorySize / 1024) + ' MB | last boot ' + $os.LastBootUpTime
+    }
+    & $snap 'System drive' {
+        $d = New-Object System.IO.DriveInfo($env:SystemDrive)
+        $env:SystemDrive + ' free ' + [math]::Round($d.AvailableFreeSpace / 1GB, 1) + ' GB of ' + [math]::Round($d.TotalSize / 1GB, 1) + ' GB (' + $d.DriveFormat + ')'
+    }
+    & $snap 'Log folder' { Split-Path -Parent $script:ToolkitLogPath }
+    & $snap 'Environment' {
+        (Get-ChildItem Env: | Where-Object { $_.Name -like 'TOOLKIT_*' -or $_.Name -like 'TOOL_*' -or $_.Name -in @('SCRIPT_DIR', 'PS5_EXE', 'PROCESSOR_ARCHITECTURE', 'PROCESSOR_ARCHITEW6432') } | Sort-Object Name | ForEach-Object { $_.Name + '=' + $_.Value }) -join ' | '
+    }
+    & $snap 'Modules' { (Get-Module | ForEach-Object { $_.Name + ' ' + $_.Version }) -join ', ' }
+}
 
 function Initialize-ToolkitLog {
     param(
@@ -2183,46 +2282,34 @@ function Initialize-ToolkitLog {
         [Parameter(Mandatory = $false)]
         [string]$Prefix = 'Toolkit',
         [Parameter(Mandatory = $false)]
-        [string]$FallbackFolderName = 'Toolkit-Logs'
+        [string]$FallbackFolderName = ''
     )
+    # $FallbackFolderName is accepted so existing callers keep working; it is no longer used.
+    $script:ToolkitLogStartUtc = [DateTime]::UtcNow
     if ($env:TOOLKIT_NO_LOG -eq '1') {
         $script:ToolkitLogPath = ''
         return ''
     }
+    if ([string]::IsNullOrWhiteSpace($PreferredDir)) { $PreferredDir = [string]$env:SCRIPT_DIR }
+    if ([string]::IsNullOrWhiteSpace($PreferredDir)) { $PreferredDir = (Get-Location).Path }
 
-    $candidates = @()
-    if (-not [string]::IsNullOrWhiteSpace($PreferredDir)) {
-        $candidates += (Join-Path $PreferredDir 'logs')
-    }
-    if (-not [string]::IsNullOrWhiteSpace($env:PUBLIC)) {
-        $candidates += (Join-Path (Join-Path $env:PUBLIC 'Documents') $FallbackFolderName)
-    }
-    if (-not [string]::IsNullOrWhiteSpace($env:TEMP)) {
-        $candidates += (Join-Path $env:TEMP $FallbackFolderName)
-    }
-
-    $logDir = ''
-    foreach ($dir in $candidates) {
-        try {
-            if (-not (Test-Path -LiteralPath $dir)) {
-                [void][System.IO.Directory]::CreateDirectory($dir)
-            }
-            $probe = Join-Path $dir ('.write_test_' + [Guid]::NewGuid().ToString('N'))
-            [System.IO.File]::WriteAllText($probe, 'ok', $script:ToolkitUtf8NoBom)
-            Remove-Item -LiteralPath $probe -Force -ErrorAction SilentlyContinue
-            $logDir = $dir
-            break
-        } catch {
-            continue
+    $logDir = Join-Path $PreferredDir 'logs'
+    try {
+        if (-not (Test-Path -LiteralPath $logDir)) {
+            [void][System.IO.Directory]::CreateDirectory($logDir)
         }
-    }
-
-    if ([string]::IsNullOrWhiteSpace($logDir)) {
+        $probe = Join-Path $logDir ('.write_test_' + [Guid]::NewGuid().ToString('N'))
+        [System.IO.File]::WriteAllText($probe, 'ok', $script:ToolkitUtf8NoBom)
+        Remove-Item -LiteralPath $probe -Force -ErrorAction SilentlyContinue
+    } catch {
+        $script:ToolkitLogPath = ''
+        Write-Host ('[WARN] Logging is off: the folder ' + $logDir + ' cannot be written (' + $_.Exception.Message + '). Copy the script to a writable folder to keep a log.') -ForegroundColor Yellow
         return ''
     }
 
     $stamp = (Get-Date).ToString('yyyyMMdd_HHmmss')
     $comp  = if ([string]::IsNullOrWhiteSpace($env:COMPUTERNAME)) { 'LOCALHOST' } else { $env:COMPUTERNAME }
+    Remove-ToolkitOldLogs -Dir $logDir -Prefix $Prefix
     $script:ToolkitLogPath        = Join-Path $logDir ($Prefix + '_Debug_' + $comp + '_' + $stamp + '.log')
     $script:ToolkitTranscriptPath = Join-Path $logDir ($Prefix + '_Transcript_' + $comp + '_' + $stamp + '.log')
 
@@ -2230,25 +2317,29 @@ function Initialize-ToolkitLog {
         '============================================================================',
         ('Session Start : ' + (Get-Date).ToString('yyyy-MM-dd HH:mm:ss zzz')),
         ('Computer      : ' + $comp),
-        ('User          : ' + $env:USERDOMAIN + '\' + $env:USERNAME),
-        ('PowerShell    : ' + $PSVersionTable.PSVersion.ToString() + ' (' + $PSVersionTable.PSEdition + ')'),
-        ('OS Process    : 64BitProcess=' + [Environment]::Is64BitProcess + ' | 64BitOS=' + [Environment]::Is64BitOperatingSystem),
-        ('WT_SESSION    : ' + $(if ($env:WT_SESSION) { 'Active' } else { 'None (conhost)' })),
+        ('Debug log     : very verbose, written here only, never shown in the terminal'),
         '============================================================================'
     )
     try {
         [System.IO.File]::WriteAllLines($script:ToolkitLogPath, $header, $script:ToolkitUtf8NoBom)
     } catch {
         $script:ToolkitLogPath = ''
+        return ''
     }
+    Write-ToolkitEnvironmentSnapshot
 
     try {
         Start-Transcript -LiteralPath $script:ToolkitTranscriptPath -Force -ErrorAction Stop | Out-Null
         $script:ToolkitTranscriptOn = $true
     } catch {
         $script:ToolkitTranscriptOn = $false
+        Add-ToolkitLogLine 'WARN' ('Transcript did not start: ' + $_.Exception.Message)
     }
 
+    return $script:ToolkitLogPath
+}
+
+function Get-ToolkitLogPath {
     return $script:ToolkitLogPath
 }
 
@@ -2258,10 +2349,48 @@ function Write-ToolkitDebugOnly {
         [AllowEmptyString()]
         [string]$Message = ''
     )
+    Add-ToolkitLogLine 'DEBUG' $Message
+}
+
+function Write-ToolkitTrace {
+    # Log only. Category is a short upper-case word (CMD, REG, WMI, STEP, NET ...); the
+    # number is milliseconds since the run started, so slow steps stand out.
+    param(
+        [Parameter(Mandatory = $true, Position = 0)]
+        [string]$Category,
+        [Parameter(Mandatory = $false, Position = 1)]
+        [AllowEmptyString()]
+        [string]$Message = ''
+    )
+    if ([string]::IsNullOrWhiteSpace($script:ToolkitLogPath)) { return }
+    $ms = [int64]([DateTime]::UtcNow - $script:ToolkitLogStartUtc).TotalMilliseconds
+    Add-ToolkitLogLine 'TRACE' ('+' + $ms + 'ms ' + $Category + ' ' + $Message)
+}
+
+function Write-ToolkitError {
+    # Log only: the whole error, so the terminal can stay short.
+    param(
+        [Parameter(Mandatory = $true, Position = 0)]
+        $ErrorRecord,
+        [Parameter(Mandatory = $false, Position = 1)]
+        [string]$Context = ''
+    )
     if ([string]::IsNullOrWhiteSpace($script:ToolkitLogPath)) { return }
     try {
-        $ts = (Get-Date).ToString('yyyy-MM-dd HH:mm:ss.fff')
-        [System.IO.File]::AppendAllText($script:ToolkitLogPath, ('[' + $ts + '] [DEBUG] ' + $Message + [Environment]::NewLine), $script:ToolkitUtf8NoBom)
+        $ex = $null
+        if ($ErrorRecord -is [System.Management.Automation.ErrorRecord]) { $ex = $ErrorRecord.Exception } else { $ex = $ErrorRecord }
+        Add-ToolkitLogLine 'ERROR' ($Context + ' ' + $ex.GetType().FullName + ': ' + $ex.Message)
+        if ($ErrorRecord -is [System.Management.Automation.ErrorRecord]) {
+            Add-ToolkitLogLine 'ERROR' ('  at ' + $ErrorRecord.InvocationInfo.PositionMessage.Replace([Environment]::NewLine, ' | '))
+            if ($ErrorRecord.ScriptStackTrace) { Add-ToolkitLogLine 'ERROR' ('  stack ' + $ErrorRecord.ScriptStackTrace.Replace([Environment]::NewLine, ' | ')) }
+        }
+        $inner = $ex.InnerException
+        $depth = 0
+        while ($null -ne $inner -and $depth -lt 8) {
+            Add-ToolkitLogLine 'ERROR' ('  inner ' + $inner.GetType().FullName + ': ' + $inner.Message)
+            $inner = $inner.InnerException
+            $depth++
+        }
     } catch {}
 }
 
@@ -2282,13 +2411,7 @@ function Write-ToolkitLog {
     } catch {
         Write-Host $Message
     }
-
-    if (-not [string]::IsNullOrWhiteSpace($script:ToolkitLogPath)) {
-        try {
-            $ts = (Get-Date).ToString('yyyy-MM-dd HH:mm:ss.fff')
-            [System.IO.File]::AppendAllText($script:ToolkitLogPath, ('[' + $ts + '] ' + $Message + [Environment]::NewLine), $script:ToolkitUtf8NoBom)
-        } catch {}
-    }
+    Add-ToolkitLogLine '' $Message
 }
 
 function Stop-ToolkitLog {
@@ -2297,10 +2420,8 @@ function Stop-ToolkitLog {
         [int]$ExitCode = 0
     )
     if (-not [string]::IsNullOrWhiteSpace($script:ToolkitLogPath)) {
-        try {
-            $footer = '[' + (Get-Date).ToString('yyyy-MM-dd HH:mm:ss.fff') + '] Session End | ExitCode=' + $ExitCode + [Environment]::NewLine
-            [System.IO.File]::AppendAllText($script:ToolkitLogPath, $footer, $script:ToolkitUtf8NoBom)
-        } catch {}
+        $secs = [math]::Round(([DateTime]::UtcNow - $script:ToolkitLogStartUtc).TotalSeconds, 1)
+        Add-ToolkitLogLine '' ('Session End | ExitCode=' + $ExitCode + ' | ' + $secs + ' s')
     }
     if ($script:ToolkitTranscriptOn) {
         try { Stop-Transcript | Out-Null } catch {}
@@ -2312,7 +2433,7 @@ function Stop-ToolkitLog {
 # >>> COMPONENT components/SecureBoot-Common.ps1
 # ============================================================================
 # Component : SecureBoot-Common
-# Version   : 4.3.1
+# Version   : 4.4.0
 # Requires  : Windows PowerShell 5.1, Set-StrictMode 2.0 safe
 # Depends on: components/shared/Toolkit-SafeHelpers.ps1, Toolkit-SessionGuards.ps1,
 #             Toolkit-Activity.ps1
@@ -2418,7 +2539,7 @@ function Write-SbLegacyBiosRedirect {
     $script:ExitCode = 3
 }
 
-function ConvertTo-UInt32Safe {
+function ConvertTo-SbUInt32Safe {
     param($Value)
     if ($null -eq $Value) { return $null }
     if ($Value -is [uint32]) { return $Value }
@@ -2429,7 +2550,7 @@ function ConvertTo-UInt32Safe {
     }
 }
 
-function Format-AvailableUpdatesFlags {
+function Format-SbAvailableUpdatesFlags {
     param([uint32]$Mask)
     $flags = New-Object System.Collections.Generic.List[string]
     if (($Mask -band 0x0004) -ne 0) { $flags.Add('0x0004 KEK 2K CA 2023') }
@@ -2446,7 +2567,7 @@ function Format-AvailableUpdatesFlags {
     return ($flags -join ', ')
 }
 
-function Get-SecureBootErrorDescription {
+function Get-SbErrorDescription {
     param([string]$HexCode)
     switch ($HexCode) {
         '0x80070002' { return 'FILE NOT FOUND: Required payload missing from C:\Windows\System32\SecureBootUpdates. Install latest Cumulative Update.' }
@@ -2490,7 +2611,7 @@ function Get-SbOsInfo {
     }
 }
 
-function Get-SecureBootStateSafe {
+function Get-SbStateSafe {
     # Firmware type first: HKLM\SYSTEM\CurrentControlSet\Control\PEFirmwareType is 1 for
     # Legacy BIOS and 2 for UEFI. On Legacy BIOS the SecureBoot\State key can still exist
     # with UEFISecureBootEnabled = 0, so it must not be read as "UEFI, Secure Boot off".
@@ -2516,7 +2637,7 @@ function Get-SecureBootStateSafe {
     return New-Object PSObject -Property @{ Supported = $false; Enabled = $false; Source = 'Not UEFI or not detectable' }
 }
 
-function Get-SecureBootTaskSafe {
+function Get-SbTaskSafe {
     # Layer 1: ScheduledTasks PowerShell module
     try {
         $t = Get-ScheduledTask -TaskPath '\Microsoft\Windows\PI\' -TaskName 'Secure-Boot-Update' -ErrorAction Stop
@@ -2570,7 +2691,7 @@ function Get-SbBitLockerStatus {
     }
 }
 
-function Get-UefiCertInventory {
+function Get-SbUefiCertInventory {
     $inv = New-Object PSObject -Property @{
         DbError       = $null
         Has2011       = $false
@@ -2615,7 +2736,7 @@ function Get-UefiCertInventory {
 }
 
 
-function Get-WinCsSecureBootStatus {
+function Get-SbWinCsSecureBootStatus {
     # Windows Configuration System (WinCS) command line, documented by Microsoft for
     # Windows 10 1607/21H2/22H2 and Windows 11 23H2/24H2/25H2 (Oct 2025 updates or later).
     # Key F33E0C8E002 = Feature_AllKeysAndBootMgrByWinCS enabled, F33E0C8E001 = disabled.
@@ -2684,7 +2805,7 @@ function Write-SbBanner {
 # >>> COMPONENT components/LegacyBios-Readiness.ps1
 # ============================================================================
 # Component : LegacyBios-Readiness
-# Version   : 4.3.1
+# Version   : 4.4.0
 # Requires  : Windows PowerShell 5.1, Set-StrictMode 2.0 safe
 # Depends on: SecureBoot-Common.ps1, components/shared/Toolkit-SafeHelpers.ps1,
 #             Toolkit-Activity.ps1 (Invoke-ToolkitProcessWithActivity)
@@ -2704,7 +2825,7 @@ Set-StrictMode -Version 2.0
 # MBR2GPT ships with Windows 10 1703 (build 15063) and later.
 $script:LbMbr2GptMinBuild = 15063
 
-function Get-LbSystemDiskNumber {
+function Get-SbLegacySystemDiskNumber {
     # mbr2gpt converts the "system disk" when /disk is not given: the disk that DiskPart
     # SELECT DISK SYSTEM picks, the one with the active system partition (Microsoft Learn,
     # MBR2GPT.EXE). That can differ from the disk that holds Windows, for example when
@@ -2723,14 +2844,14 @@ function Get-LbSystemDiskNumber {
     return $WindowsDiskNumber
 }
 
-function Get-LbSystemDiskInfo {
+function Get-SbLegacySystemDiskInfo {
     # System disk = disk with the active system partition (what mbr2gpt converts), see
-    # Get-LbSystemDiskNumber. MBR type 5 and 15 are extended partitions, which mbr2gpt
+    # Get-SbLegacySystemDiskNumber. MBR type 5 and 15 are extended partitions, which mbr2gpt
     # cannot convert.
     $letter = ([string]$env:SystemDrive).TrimEnd(':')
     $winPart = Get-Partition -DriveLetter $letter -ErrorAction Stop
     $winDisk = [int]$winPart.DiskNumber
-    $sysDisk = Get-LbSystemDiskNumber -WindowsDiskNumber $winDisk
+    $sysDisk = Get-SbLegacySystemDiskNumber -WindowsDiskNumber $winDisk
     $disk = Get-Disk -Number $sysDisk -ErrorAction Stop
     $parts = @(Get-Partition -DiskNumber $sysDisk -ErrorAction Stop)
     $extended = 0
@@ -2755,7 +2876,7 @@ function Get-LbSystemDiskInfo {
     }
 }
 
-function Get-LbMbr2GptResultText {
+function Get-SbLegacyMbr2GptResultText {
     param([int]$Code)
     switch ($Code) {
         0 { return 'validation passed' }
@@ -2774,7 +2895,7 @@ function Get-LbMbr2GptResultText {
     }
 }
 
-function Invoke-LbMbr2GptValidate {
+function Invoke-SbLegacyMbr2GptValidate {
     param([int]$DiskNumber)
     $exe = Join-Path $env:SystemRoot 'System32\mbr2gpt.exe'
     if (-not (Test-Path -LiteralPath $exe)) {
@@ -2790,10 +2911,10 @@ function Invoke-LbMbr2GptValidate {
     $argList = @('/validate', ('/disk:' + $DiskNumber), '/allowFullOS')
     if ($logDir) { $argList += ('/logs:"' + $logDir + '"') }
     $r = Invoke-ToolkitProcessWithActivity -FilePath $exe -ArgumentList ($argList -join ' ') -Label 'mbr2gpt /validate (read-only)'
-    return New-Object PSObject -Property @{ Ran = $true; ExitCode = [int]$r.ExitCode; LogDir = $logDir; Detail = (Get-LbMbr2GptResultText -Code ([int]$r.ExitCode)) }
+    return New-Object PSObject -Property @{ Ran = $true; ExitCode = [int]$r.ExitCode; LogDir = $logDir; Detail = (Get-SbLegacyMbr2GptResultText -Code ([int]$r.ExitCode)) }
 }
 
-function Write-LbSteps {
+function Write-SbLegacySteps {
     param(
         [bool]$NeedsConvert,
         [bool]$BitLockerOn
@@ -2824,7 +2945,7 @@ function Write-LbSteps {
     Write-Host '    to check the Secure Boot 2023 certificates.' -ForegroundColor White
 }
 
-function Invoke-LegacyBiosReadiness {
+function Invoke-SbLegacyBiosReadiness {
     $os = Get-SbOsInfo
     Write-SbBanner -Title 'Legacy BIOS to UEFI Readiness Check (read-only)' -OsInfo $os
 
@@ -2856,7 +2977,7 @@ function Invoke-LegacyBiosReadiness {
 
     # [3/4] System disk and mbr2gpt validation
     Set-ToolkitActivityStep -Step 3 -Label 'System disk layout and mbr2gpt validation' -Percent 40
-    $disk = Get-LbSystemDiskInfo
+    $disk = Get-SbLegacySystemDiskInfo
     Write-Host ('[3/4] System disk         : disk ' + $disk.DiskNumber + ', ' + $disk.FriendlyName + ', ' + $disk.SizeGB + ' GB, ' + $disk.PartitionStyle + ', ' + $disk.PartitionCount + ' partitions')
     if ([int]$disk.WindowsDisk -ne [int]$disk.DiskNumber) {
         Write-Host ('      Windows is on disk ' + $disk.WindowsDisk + ', but the active system partition is on disk ' + $disk.DiskNumber + '. mbr2gpt converts disk ' + $disk.DiskNumber + '.') -ForegroundColor Yellow
@@ -2874,7 +2995,7 @@ function Invoke-LegacyBiosReadiness {
             Write-Host ('      ' + $disk.PrimaryCount + ' primary partitions. mbr2gpt allows at most 3.') -ForegroundColor Red
             $blocker = $true
         }
-        $v = Invoke-LbMbr2GptValidate -DiskNumber $disk.DiskNumber
+        $v = Invoke-SbLegacyMbr2GptValidate -DiskNumber $disk.DiskNumber
         if (-not $v.Ran) {
             Write-Host ('      mbr2gpt validation : not run (' + $v.Detail + ')') -ForegroundColor Red
             $blocker = $true
@@ -2901,7 +3022,7 @@ function Invoke-LegacyBiosReadiness {
     $bl = Get-SbBitLockerStatus -Drive $env:SystemDrive
     Write-Host ('[4/4] BitLocker (' + $env:SystemDrive + ')    : ' + $bl.Detail) -ForegroundColor $(if ($bl.Active) { 'Yellow' } else { 'Green' })
 
-    Write-LbSteps -NeedsConvert $needsConvert -BitLockerOn ([bool]$bl.Active)
+    Write-SbLegacySteps -NeedsConvert $needsConvert -BitLockerOn ([bool]$bl.Active)
     Write-Host ''
     if ($blocker) {
         Write-Host ' RESULT: NOT READY. Fix the items in red, then run this check again.' -ForegroundColor Red
@@ -2917,15 +3038,22 @@ function Invoke-LegacyBiosReadiness {
 # >>> COMPONENT components/SecureBoot-Entry.ps1
 # ============================================================================
 # Component : SecureBoot-Entry
-# Version   : 4.3.1
+# Version   : 4.4.0
 # Requires  : Windows PowerShell 5.1, Set-StrictMode 2.0 safe
 # Depends on: every other component embedded in the launcher
-# Purpose   : One entry point for all four Secure Boot launchers. It sets the
-#             track, opens the log, applies the session guards, starts the
-#             running indicator, checks free memory, runs the audit or the
-#             enrollment, and always restores the console in a finally block.
+# Purpose   : Entry points.
 #               Invoke-SbTool -Track Main|Compat -Kind Check|Update|Legacy
-# Exit code : returned in $global:TOOLKIT_EXIT_CODE for the launcher.
+#                   The standalone session for all five launchers: sets the track,
+#                   opens the log, applies the session guards, runs the dependency
+#                   check, starts the running indicator, checks free memory, runs the
+#                   audit, the enrollment or the Legacy BIOS check, and always
+#                   restores the console in a finally block. Exit code in
+#                   $global:TOOLKIT_EXIT_CODE for the launcher.
+#               Invoke-SbChecks
+#                   Host entry: the read-only audit only, with the track chosen from
+#                   the Windows build, no log, guards, prompts or exit. Returns Tool,
+#                   ExitCode, Result and Track, so Event Viewer or an all-in-one
+#                   script can run the Secure Boot audit inside its own session.
 # ============================================================================
 Set-StrictMode -Version 2.0
 
@@ -2943,7 +3071,7 @@ function Invoke-SbTool {
     Initialize-SbTrack -Track $Track
     $nonInteractive = ($env:TOOLKIT_NONINTERACTIVE -eq '1')
     $prefix = switch ($Kind) { 'Check' { 'SecureBoot2023-Check' } 'Update' { 'SecureBoot2023-Update' } default { 'LegacyBios-UefiReadiness' } }
-    $env:LOG_FILE = [string](Initialize-ToolkitLog -PreferredDir $env:SCRIPT_DIR -Prefix $prefix -FallbackFolderName 'SecureBoot2023-Logs')
+    $env:LOG_FILE = [string](Initialize-ToolkitLog -PreferredDir $env:SCRIPT_DIR -Prefix $prefix)
     $result = 'Completed'
     try {
         $null = Enter-ToolkitSessionGuards -AllowScroll ($env:TOOLKIT_ALLOW_SCROLL -eq '1') -NonInteractive $nonInteractive
@@ -2951,10 +3079,25 @@ function Invoke-SbTool {
         $steps = if ($Kind -eq 'Legacy') { 4 } else { 0 }
         Start-ToolkitActivity -Name $activityName -TotalSteps $steps
         $null = Test-ToolkitFreeMemory -MinimumMB 256 -RecommendedMB 512 -Purpose $activityName
+
+        # Dependency check (shared Toolkit-DependencyCheck). The Main / Compat track check
+        # stays in the audit and enrollment (exit code 11 names the right script).
+        $req = @('Get-CimInstance')
+        if ($Kind -eq 'Update') { $req += @('Get-ScheduledTask', 'Start-ScheduledTask') }
+        $dep = Test-ToolkitDependencies -ToolName $activityName -MinimumBuild 10240 -Admin 'Required' `
+            -Commands $req `
+            -OptionalCommands @('Confirm-SecureBootUEFI', 'Get-SecureBootUEFI', 'Get-Tpm', 'Get-BitLockerVolume', 'Get-ScheduledTask')
+        Write-ToolkitDependencyReport -Result $dep
+        if (-not $dep.Ok) {
+            Write-Host '[ERROR] This PC cannot run the tool. Follow the Action lines above. Nothing was changed.' -ForegroundColor Red
+            $script:ExitCode = 1
+            $result = 'Failed'
+            return
+        }
         switch ($Kind) {
-            'Check'  { Invoke-SecureBootAudit }
-            'Update' { Invoke-SecureBootEnrollment }
-            default  { Invoke-LegacyBiosReadiness }
+            'Check'  { Invoke-SbAudit }
+            'Update' { Invoke-SbEnrollment }
+            default  { Invoke-SbLegacyBiosReadiness }
         }
         if ($script:ExitCode -eq 6) { $result = 'Cancelled' }
         elseif ($script:ExitCode -eq 1) { $result = 'Failed' }
@@ -2971,6 +3114,26 @@ function Invoke-SbTool {
         }
     }
     $global:TOOLKIT_EXIT_CODE = $script:ExitCode
+}
+
+function Invoke-SbChecks {
+    # Host entry: the read-only Secure Boot 2023 audit inside the caller's session.
+    $build = 0
+    try { $build = [int](Get-ToolkitOsInfo).Build } catch {}
+    $track = 'Compat'
+    if ($build -ge 26200) { $track = 'Main' }
+    Initialize-SbTrack -Track $track
+    $script:ExitCode = 0
+    $result = 'Completed'
+    try {
+        Invoke-SbAudit
+        if ($script:ExitCode -eq 1) { $result = 'Failed' }
+    } catch {
+        Write-Host ('[ERROR] Secure Boot audit: ' + $_.Exception.Message) -ForegroundColor Red
+        $script:ExitCode = 1
+        $result = 'Failed'
+    }
+    return [PSCustomObject]@{ Tool = 'SecureBoot'; ExitCode = $script:ExitCode; Result = $result; Track = $track }
 }
 # <<< COMPONENT components/SecureBoot-Entry.ps1
 

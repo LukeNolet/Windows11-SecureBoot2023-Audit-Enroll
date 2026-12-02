@@ -1,6 +1,6 @@
 # ============================================================================
 # Component : SecureBoot-Common
-# Version   : 4.3.1
+# Version   : 4.4.0
 # Requires  : Windows PowerShell 5.1, Set-StrictMode 2.0 safe
 # Depends on: components/shared/Toolkit-SafeHelpers.ps1, Toolkit-SessionGuards.ps1,
 #             Toolkit-Activity.ps1
@@ -106,7 +106,7 @@ function Write-SbLegacyBiosRedirect {
     $script:ExitCode = 3
 }
 
-function ConvertTo-UInt32Safe {
+function ConvertTo-SbUInt32Safe {
     param($Value)
     if ($null -eq $Value) { return $null }
     if ($Value -is [uint32]) { return $Value }
@@ -117,7 +117,7 @@ function ConvertTo-UInt32Safe {
     }
 }
 
-function Format-AvailableUpdatesFlags {
+function Format-SbAvailableUpdatesFlags {
     param([uint32]$Mask)
     $flags = New-Object System.Collections.Generic.List[string]
     if (($Mask -band 0x0004) -ne 0) { $flags.Add('0x0004 KEK 2K CA 2023') }
@@ -134,7 +134,7 @@ function Format-AvailableUpdatesFlags {
     return ($flags -join ', ')
 }
 
-function Get-SecureBootErrorDescription {
+function Get-SbErrorDescription {
     param([string]$HexCode)
     switch ($HexCode) {
         '0x80070002' { return 'FILE NOT FOUND: Required payload missing from C:\Windows\System32\SecureBootUpdates. Install latest Cumulative Update.' }
@@ -178,7 +178,7 @@ function Get-SbOsInfo {
     }
 }
 
-function Get-SecureBootStateSafe {
+function Get-SbStateSafe {
     # Firmware type first: HKLM\SYSTEM\CurrentControlSet\Control\PEFirmwareType is 1 for
     # Legacy BIOS and 2 for UEFI. On Legacy BIOS the SecureBoot\State key can still exist
     # with UEFISecureBootEnabled = 0, so it must not be read as "UEFI, Secure Boot off".
@@ -204,7 +204,7 @@ function Get-SecureBootStateSafe {
     return New-Object PSObject -Property @{ Supported = $false; Enabled = $false; Source = 'Not UEFI or not detectable' }
 }
 
-function Get-SecureBootTaskSafe {
+function Get-SbTaskSafe {
     # Layer 1: ScheduledTasks PowerShell module
     try {
         $t = Get-ScheduledTask -TaskPath '\Microsoft\Windows\PI\' -TaskName 'Secure-Boot-Update' -ErrorAction Stop
@@ -258,7 +258,7 @@ function Get-SbBitLockerStatus {
     }
 }
 
-function Get-UefiCertInventory {
+function Get-SbUefiCertInventory {
     $inv = New-Object PSObject -Property @{
         DbError       = $null
         Has2011       = $false
@@ -303,7 +303,7 @@ function Get-UefiCertInventory {
 }
 
 
-function Get-WinCsSecureBootStatus {
+function Get-SbWinCsSecureBootStatus {
     # Windows Configuration System (WinCS) command line, documented by Microsoft for
     # Windows 10 1607/21H2/22H2 and Windows 11 23H2/24H2/25H2 (Oct 2025 updates or later).
     # Key F33E0C8E002 = Feature_AllKeysAndBootMgrByWinCS enabled, F33E0C8E001 = disabled.
