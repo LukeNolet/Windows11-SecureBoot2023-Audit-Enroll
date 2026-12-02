@@ -213,6 +213,7 @@ to the log file. Build older than Windows 10 1703 (no `mbr2gpt`): exit `2`.
 | `/NoWT` | Stay in the current console instead of reopening in Windows Terminal |
 | `/AllowScroll` | Keep normal scrollback during the run |
 | `/ForcePS5` | Use Windows PowerShell 5.1 (these scripts always do) |
+| `/AllowPreview` | Use PowerShell 7 preview (pre-release) without asking when no stable PowerShell 7 exists |
 | `/?` | Show usage |
 
 * **Log files:** written to a `logs` folder next to the script only, never shown in the
@@ -269,7 +270,7 @@ Before anything is read or changed, all three scripts check that this PC can run
 | `Get-CimInstance` (all), `Get-ScheduledTask` and `Start-ScheduledTask` (Update) | Stops, exit `1` | `/ForcePS5` under PowerShell 7, otherwise repair Windows |
 | `Confirm-SecureBootUEFI`, `Get-SecureBootUEFI`, `Get-Tpm`, `Get-BitLockerVolume` | Warning; the registry fallbacks are used | none needed |
 | 32-bit PowerShell on 64-bit Windows | Warning | Start from the `.cmd`, which opens 64-bit PowerShell |
-| PowerShell 7 | Information, or a warning when the installed 7.x is out of support | Whether it can be installed safely and the exact command; optional, the scripts use Windows PowerShell 5.1. PowerShell 7 counts as installed whether it came from the MSI or the Microsoft Store: the launcher and the check look at the MSI path, the Store alias and package, and `pwsh` on `PATH`, and the report says which one was found. |
+| PowerShell 7 | Information, or a warning when the installed 7.x is out of support | Whether it can be installed safely and the exact command; optional, the scripts use Windows PowerShell 5.1. PowerShell 7 counts as installed whether it came from the MSI or the Microsoft Store: the launcher and the check look at the MSI path, the Store alias and package, and `pwsh` on `PATH`, and the report says which one was found. Only PowerShell and Windows Terminal published by Microsoft are used (valid Microsoft signature, or the Microsoft Store package from publisher id `8wekyb3d8bbwe`); anything else is ignored with a warning. PowerShell **preview** is used only when no stable PowerShell 7 exists: the tool warns and asks first (default: Windows PowerShell 5.1), `/AllowPreview` skips the question, and a non-interactive run falls back to 5.1. |
 
 The Main and Compat editions stay separate: running the wrong one still ends with exit
 code `11` and names the right script.
