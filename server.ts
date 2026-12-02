@@ -110,13 +110,13 @@ function extractScriptMetadata(content: string) {
       anchors.push({ label: 'PowerShell Payload', line: lineNo });
     } else if (fnMatch && fnMatch[1] === 'Wait-ToolkitExitKey') {
       anchors.push({ label: 'Exit Wait Guard', line: lineNo });
-    } else if (fnMatch && fnMatch[1] === 'Invoke-PowerSourceGate') {
+    } else if (fnMatch && fnMatch[1] === 'Invoke-SbPowerSourceGate') {
       anchors.push({ label: 'Power Telemetry', line: lineNo });
-    } else if (fnMatch && (fnMatch[1] === 'Get-SbBitLockerStatus' || fnMatch[1] === 'Invoke-BitLockerSafetyGate')) {
+    } else if (fnMatch && (fnMatch[1] === 'Get-SbBitLockerStatus' || fnMatch[1] === 'Invoke-SbBitLockerSafetyGate')) {
       if (!anchors.some((a) => a.label === 'BitLocker Safety')) {
         anchors.push({ label: 'BitLocker Safety', line: lineNo });
       }
-    } else if (fnMatch && fnMatch[1].startsWith('Invoke-SecureBoot')) {
+    } else if (fnMatch && (fnMatch[1] === 'Invoke-SbAudit' || fnMatch[1] === 'Invoke-SbEnrollment' || fnMatch[1] === 'Invoke-SbLegacyBiosReadiness')) {
       anchors.push({ label: 'Main Orchestrator', line: lineNo });
     }
   }

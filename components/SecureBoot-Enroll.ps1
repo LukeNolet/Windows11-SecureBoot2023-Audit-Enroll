@@ -1,6 +1,6 @@
 # ============================================================================
 # Component : SecureBoot-Enroll
-# Version   : 4.3.1
+# Version   : 4.4.0
 # Requires  : Windows PowerShell 5.1, Set-StrictMode 2.0 safe
 # Depends on: SecureBoot-Common.ps1, components/shared/Toolkit-SafeHelpers.ps1,
 #             Toolkit-Confirm.ps1 (Read-ToolkitTypedConfirmation: APPLY for the
@@ -27,7 +27,7 @@ function Read-SbInput {
     try { return (Read-Host -Prompt $Prompt) } finally { Set-ToolkitActivityWaiting -Waiting $false }
 }
 
-function Read-YesNoPrompt {
+function Read-SbYesNoPrompt {
     param([string]$Prompt)
     while ($true) {
         $ans = Read-SbInput -Prompt ($Prompt + ' [Y/N]')
@@ -102,12 +102,12 @@ function Resume-SbBitLocker {
     return $false
 }
 
-function Test-UefiAndComplianceGate {
+function Test-SbUefiAndComplianceGate {
     Set-SbProgress -State 1 -Percent 15
     Write-Host '[CHECK 1/7] Verifying UEFI Secure Boot state, SetupMode, and current certificates...'
     Import-Module SecureBoot -DisableNameChecking -Verbose:$false -WarningAction SilentlyContinue -ErrorAction SilentlyContinue
 
-    $sbInfo = Get-SecureBootStateSafe
+    $sbInfo = Get-SbStateSafe
     if (-not $sbInfo.Supported) {
         Write-Host ('[BLOCKED] Secure Boot is not available: the PC boots in Legacy BIOS (CSM) mode (' + $sbInfo.Source + ').') -ForegroundColor Red
         Write-SbLegacyBiosRedirect
@@ -166,8 +166,8 @@ function Test-UefiAndComplianceGate {
     $servPath    = 'HKLM:\SYSTEM\CurrentControlSet\Control\SecureBoot\Servicing'
     $capable     = Get-ToolkitRegValue -Path $servPath -Name 'WindowsUEFICA2023Capable'
     $status      = Get-ToolkitRegValue -Path $servPath -Name 'UEFICA2023Status'
-    $availCurU32 = ConvertTo-UInt32Safe -Value (Get-ToolkitRegValue -Path $sbPath -Name 'AvailableUpdates')
-    $availPolU32 = ConvertTo-UInt32Safe -Value (Get-ToolkitRegValue -Path $servPath -Name 'AvailableUpdatesPolicy')
+    $availCurU32 = ConvertTo-SbUInt32Safe -Value (Get-ToolkitRegValue -Path $sbPath -Name 'AvailableUpdates')
+    $availPolU32 = ConvertTo-SbUInt32Safe -Value (Get-ToolkitRegValue -Path $servPath -Name 'AvailableUpdatesPolicy')
     $optOut      = Get-ToolkitRegValue -Path $sbPath -Name 'HighConfidenceOptOut'
 
     $needs3p2023    = $has3p2011 -and (-not $has3p2023 -or -not $hasOptRom2023)
@@ -184,7 +184,7 @@ function Test-UefiAndComplianceGate {
 
     Write-Host ('[PASS] Secure Boot ENABLED (User Mode). DB 2023: ' + $has2023 + ' | KEK 2023: ' + $kek2023 + ' | BootMgr Capable: ' + $(if ($null -ne $capable) { $capable } else { 'N/A' })) -ForegroundColor Green
     if ($null -ne $availCurU32 -and (($availCurU32 -band 0x1944) -ne 0)) {
-        Write-Host ('[INFO] Pending additive flags already staged in AvailableUpdates: ' + ('0x{0:X4}' -f $availCurU32) + ' [' + (Format-AvailableUpdatesFlags -Mask $availCurU32) + ']') -ForegroundColor Cyan
+        Write-Host ('[INFO] Pending additive flags already staged in AvailableUpdates: ' + ('0x{0:X4}' -f $availCurU32) + ' [' + (Format-SbAvailableUpdatesFlags -Mask $availCurU32) + ']') -ForegroundColor Cyan
     }
     if ($null -ne $availPolU32) {
         Write-Host ('[NOTE] Enterprise policy AvailableUpdatesPolicy is set (' + ('0x{0:X4}' -f $availPolU32) + '); GPO/MDM policy may govern AvailableUpdates on refresh.') -ForegroundColor Yellow
@@ -195,11 +195,11 @@ function Test-UefiAndComplianceGate {
     return New-Object PSObject -Property @{ Has2023 = $has2023 }
 }
 
-function Test-TaskAndPayloadGate {
+function Test-SbTaskAndPayloadGate {
     Set-SbProgress -State 1 -Percent 28
     Write-Host '[CHECK 2/7] Verifying Secure-Boot-Update scheduled task and 2023 CA payloads...'
 
-    $sbTaskInfo = Get-SecureBootTaskSafe
+    $sbTaskInfo = Get-SbTaskSafe
     if (-not $sbTaskInfo.Exists) {
         Write-Host '[BLOCKED] Scheduled task \Microsoft\Windows\PI\Secure-Boot-Update is missing.' -ForegroundColor Red
         Write-Host '          Install current Windows Cumulative Updates (or Windows 10 ESU/LTSC updates), reboot, and retry.' -ForegroundColor Gray
@@ -233,7 +233,7 @@ function Test-TaskAndPayloadGate {
     return $true
 }
 
-function Test-PendingRebootAndFirmwareGate {
+function Test-SbPendingRebootAndFirmwareGate {
     param([switch]$SkipPrompt)
     Set-SbProgress -State 1 -Percent 40
     Write-Host '[CHECK 3/7] Checking pending Windows reboots and firmware capsule state...'
@@ -268,7 +268,7 @@ function Test-PendingRebootAndFirmwareGate {
     Write-Host '              then apply Secure Boot updates on a separate reboot).' -ForegroundColor Yellow
     Write-Host '----------------------------------------------------------------------------' -ForegroundColor Yellow
     if ($SkipPrompt) { return $true }
-    if (-not (Read-YesNoPrompt -Prompt 'Confirm NO OEM BIOS/UEFI firmware update is queued for the next reboot?')) {
+    if (-not (Read-SbYesNoPrompt -Prompt 'Confirm NO OEM BIOS/UEFI firmware update is queued for the next reboot?')) {
         Write-Host '[ABORTED] Finish the OEM BIOS/UEFI firmware update and reboot first.' -ForegroundColor Yellow
         $script:ExitCode = 5
         return $false
@@ -276,7 +276,7 @@ function Test-PendingRebootAndFirmwareGate {
     return $true
 }
 
-function Select-DeploymentMode {
+function Select-SbDeploymentMode {
     param([bool]$Has2023)
     Set-SbProgress -State 1 -Percent 52
     Write-Host ''
@@ -323,7 +323,7 @@ function Select-DeploymentMode {
     }
 }
 
-function Invoke-BitLockerSafetyGate {
+function Invoke-SbBitLockerSafetyGate {
     Set-SbProgress -State 1 -Percent 74
     Write-Host ''
     Write-Host ('[CHECK 6/7] Checking BitLocker / Device Encryption on ' + $env:SystemDrive + '...')
@@ -364,7 +364,7 @@ function Invoke-BitLockerSafetyGate {
     Write-Host '    Modifying Secure Boot DB/KEK or Boot Manager alters TPM PCR[7] and will' -ForegroundColor White
     Write-Host '    trigger a BitLocker Recovery Key prompt on reboot unless suspended first.' -ForegroundColor White
     Write-Host ''
-    if (-not (Read-YesNoPrompt -Prompt 'Confirm you have verified a backup of the BitLocker Recovery Key (Entra ID / AD / Microsoft Account / offline copy)?')) {
+    if (-not (Read-SbYesNoPrompt -Prompt 'Confirm you have verified a backup of the BitLocker Recovery Key (Entra ID / AD / Microsoft Account / offline copy)?')) {
         Write-Host '[ABORTED] Back up the BitLocker Recovery Key before applying Secure Boot updates.' -ForegroundColor Yellow
         $script:ExitCode = 2
         return New-Object PSObject -Property @{ Passed = $false; SuspendMode = 'None' }
@@ -397,8 +397,8 @@ function Invoke-BitLockerSafetyGate {
     return New-Object PSObject -Property @{ Passed = $true; SuspendMode = $suspendMode; RebootCount = $rebootCount; NeedsSuspend = $true }
 }
 
-function Invoke-BitLockerSuspension {
-    # Applies the suspension chosen in Invoke-BitLockerSafetyGate, then verifies it.
+function Invoke-SbBitLockerSuspension {
+    # Applies the suspension chosen in Invoke-SbBitLockerSafetyGate, then verifies it.
     param(
         [Parameter(Mandatory = $true)]
         $Plan
@@ -418,7 +418,7 @@ function Invoke-BitLockerSuspension {
     return $true
 }
 
-function Invoke-PowerSourceGate {
+function Invoke-SbPowerSourceGate {
     Set-SbProgress -State 1 -Percent 64
     $pwr = Get-ToolkitPowerSource
 
@@ -463,7 +463,7 @@ function Invoke-PowerSourceGate {
     return $true
 }
 
-function Invoke-AvailableUpdatesStaging {
+function Invoke-SbAvailableUpdatesStaging {
     param(
         [uint32]$TargetMask,
         [string]$SuspendMode,
@@ -477,11 +477,11 @@ function Invoke-AvailableUpdatesStaging {
 
     try {
         if (-not (Test-Path -LiteralPath $sbPath)) { New-Item -Path $sbPath -Force | Out-Null }
-        $curU32 = ConvertTo-UInt32Safe -Value (Get-ToolkitRegValue -Path $sbPath -Name 'AvailableUpdates')
+        $curU32 = ConvertTo-SbUInt32Safe -Value (Get-ToolkitRegValue -Path $sbPath -Name 'AvailableUpdates')
         [uint32]$newVal = if ($null -ne $curU32) { [uint32]($curU32 -bor $TargetMask) } else { $TargetMask }
         $dwordVal = [BitConverter]::ToInt32([BitConverter]::GetBytes([uint32]$newVal), 0)
         New-ItemProperty -Path $sbPath -Name 'AvailableUpdates' -Value $dwordVal -PropertyType DWord -Force | Out-Null
-        Write-Host ('[STEP 1/3] AvailableUpdates set to ' + ('0x{0:X4}' -f $newVal) + ' [' + (Format-AvailableUpdatesFlags -Mask $newVal) + ']') -ForegroundColor Green
+        Write-Host ('[STEP 1/3] AvailableUpdates set to ' + ('0x{0:X4}' -f $newVal) + ' [' + (Format-SbAvailableUpdatesFlags -Mask $newVal) + ']') -ForegroundColor Green
     } catch {
         Write-Host ('[ERROR] Failed to write AvailableUpdates: ' + $_.Exception.Message) -ForegroundColor Red
         Write-Host '        Cause: Endpoint security Tamper Protection or registry ACLs blocked the write.' -ForegroundColor Gray
@@ -530,8 +530,8 @@ function Invoke-AvailableUpdatesStaging {
     Write-Host ' DIAGNOSTIC STATUS & ERROR CODE REPORT' -ForegroundColor Cyan
     Write-Host '============================================================================' -ForegroundColor Cyan
 
-    $availAfter = ConvertTo-UInt32Safe -Value (Get-ToolkitRegValue -Path $sbPath   -Name 'AvailableUpdates')
-    $availPol   = ConvertTo-UInt32Safe -Value (Get-ToolkitRegValue -Path $servPath -Name 'AvailableUpdatesPolicy')
+    $availAfter = ConvertTo-SbUInt32Safe -Value (Get-ToolkitRegValue -Path $sbPath   -Name 'AvailableUpdates')
+    $availPol   = ConvertTo-SbUInt32Safe -Value (Get-ToolkitRegValue -Path $servPath -Name 'AvailableUpdatesPolicy')
     # Documented name is ConfidenceLevel; older builds used BucketConfidenceLevel (same order as the audit)
     $bucketConf = Get-ToolkitRegValue -Path $servPath -Name 'ConfidenceLevel'
     if ($null -eq $bucketConf) { $bucketConf = Get-ToolkitRegValue -Path $servPath -Name 'BucketConfidenceLevel' }
@@ -550,14 +550,14 @@ function Invoke-AvailableUpdatesStaging {
     $availDisplay = if ($null -eq $availAfter -or $availAfter -eq 0) {
         '0x0000 (Cleared / Processed)'
     } elseif (($availAfter -band 0x1944) -ne 0) {
-        ('0x{0:X4}' -f $availAfter) + ' (Pending Reboot: ' + (Format-AvailableUpdatesFlags -Mask $availAfter) + ')'
+        ('0x{0:X4}' -f $availAfter) + ' (Pending Reboot: ' + (Format-SbAvailableUpdatesFlags -Mask $availAfter) + ')'
     } else {
-        ('0x{0:X4}' -f $availAfter) + ' (Additive flags processed: ' + (Format-AvailableUpdatesFlags -Mask $availAfter) + ')'
+        ('0x{0:X4}' -f $availAfter) + ' (Additive flags processed: ' + (Format-SbAvailableUpdatesFlags -Mask $availAfter) + ')'
     }
 
     Write-Host ('  AvailableUpdates Flag   : ' + $availDisplay)
     if ($null -ne $availPol) {
-        Write-Host ('  AvailableUpdatesPolicy  : ' + ('0x{0:X4}' -f $availPol) + ' [' + (Format-AvailableUpdatesFlags -Mask $availPol) + ']') -ForegroundColor Cyan
+        Write-Host ('  AvailableUpdatesPolicy  : ' + ('0x{0:X4}' -f $availPol) + ' [' + (Format-SbAvailableUpdatesFlags -Mask $availPol) + ']') -ForegroundColor Cyan
     }
     Write-Host ('  UEFICA2023Status        : ' + $(if ($uefiStatus) { $uefiStatus } else { 'Not yet reported (Pending Reboot)' }))
     Write-Host ('  WindowsUEFICA2023Capable: ' + $(if ($null -ne $capAfter) { $capAfter } else { 'Not Reported' }))
@@ -580,12 +580,12 @@ function Invoke-AvailableUpdatesStaging {
         Write-Host ('  Latest Blocker Event    : TPM-WMI Event ID ' + $evtErr.Id + ' (at ' + $evtErr.TimeCreated + $evtSuffix + ')') -ForegroundColor $(if ($superseded) {'DarkGray'} else {'Yellow'})
     }
 
-    $errU32 = ConvertTo-UInt32Safe -Value $errCodeRaw
+    $errU32 = ConvertTo-SbUInt32Safe -Value $errCodeRaw
     if ($null -ne $errU32 -and $errU32 -ne 0) {
         $hex      = '0x{0:X8}' -f $errU32
         $evSuffix = if ($null -ne $errEvId -and [int]$errEvId -ne 0) { " | Event ID: $errEvId" } else { '' }
         Write-Host ('  UEFICA2023Error Code    : ' + $hex + ' (Raw: ' + $errCodeRaw + $evSuffix + ')') -ForegroundColor Red
-        Write-Host ('  Detailed Explanation    : ' + (Get-SecureBootErrorDescription -HexCode $hex)) -ForegroundColor Yellow
+        Write-Host ('  Detailed Explanation    : ' + (Get-SbErrorDescription -HexCode $hex)) -ForegroundColor Yellow
     } else {
         Write-Host '  UEFICA2023Error Code    : 0x00000000 (No errors reported)' -ForegroundColor Green
     }
@@ -648,19 +648,19 @@ function Confirm-SbEnrollment {
     return $true
 }
 
-function Invoke-SecureBootEnrollment {
+function Invoke-SbEnrollment {
     $os = Get-SbOsInfo
     $title = if ($script:SbTrack -eq 'Main') { 'Secure Boot 2023 Certificate Enrollment (Windows 11 25H2 and newer)' } else { 'Secure Boot 2023 Certificate Enrollment (Windows 10 and Windows 11 24H2 and older)' }
     Write-SbBanner -Title $title -OsInfo $os
     if (-not (Test-SbTrackMatchesOs -OsInfo $os -Kind 'Update')) { return }
 
     # Read-only gates first: nothing is changed until the typed confirmation.
-    $uefiState = Test-UefiAndComplianceGate
+    $uefiState = Test-SbUefiAndComplianceGate
     if ($null -eq $uefiState) { return }
-    if (-not (Test-TaskAndPayloadGate)) { return }
+    if (-not (Test-SbTaskAndPayloadGate)) { return }
 
     if ($env:TOOLKIT_NONINTERACTIVE -eq '1') {
-        Test-PendingRebootAndFirmwareGate -SkipPrompt | Out-Null
+        Test-SbPendingRebootAndFirmwareGate -SkipPrompt | Out-Null
         if ($script:ExitCode -ne 0) { return }
         Write-Host ''
         Write-Host '[INFO] /NonInteractive: read-only pre-flight checks finished. Enrollment needs an operator' -ForegroundColor Cyan
@@ -668,18 +668,18 @@ function Invoke-SecureBootEnrollment {
         $script:ExitCode = 0
         return
     }
-    if (-not (Test-PendingRebootAndFirmwareGate)) { return }
+    if (-not (Test-SbPendingRebootAndFirmwareGate)) { return }
 
-    $mode = Select-DeploymentMode -Has2023 $uefiState.Has2023
+    $mode = Select-SbDeploymentMode -Has2023 $uefiState.Has2023
     if ($null -eq $mode) { return }
 
-    if (-not (Invoke-PowerSourceGate)) { return }
+    if (-not (Invoke-SbPowerSourceGate)) { return }
 
-    $blPlan = Invoke-BitLockerSafetyGate
+    $blPlan = Invoke-SbBitLockerSafetyGate
     if (-not $blPlan.Passed) { return }
 
     if (-not (Confirm-SbEnrollment -Mode $mode -BitLockerPlan $blPlan)) { return }
-    if (-not (Invoke-BitLockerSuspension -Plan $blPlan)) { return }
+    if (-not (Invoke-SbBitLockerSuspension -Plan $blPlan)) { return }
 
-    Invoke-AvailableUpdatesStaging -TargetMask $mode.Mask -SuspendMode $blPlan.SuspendMode -SuspendedByThisRun ([bool]$blPlan.NeedsSuspend)
+    Invoke-SbAvailableUpdatesStaging -TargetMask $mode.Mask -SuspendMode $blPlan.SuspendMode -SuspendedByThisRun ([bool]$blPlan.NeedsSuspend)
 }

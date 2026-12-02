@@ -215,8 +215,10 @@ to the log file. Build older than Windows 10 1703 (no `mbr2gpt`): exit `2`.
 | `/ForcePS5` | Use Windows PowerShell 5.1 (these scripts always do) |
 | `/?` | Show usage |
 
-* **Log file:** written to a `logs` folder next to the script, or
-  `%PUBLIC%\Documents\SecureBoot2023-Logs` if that folder is not writable.
+* **Log files:** written to a `logs` folder next to the script only, never shown in the
+  terminal: a very detailed debug log (environment snapshot, every command with its exit
+  code and duration, errors with stack) and a transcript. The last 20 runs are kept. If
+  the script folder is not writable the script runs without a log. `/NoLog` turns it off.
 * **Running indicator:** the window title shows a spinner, elapsed time and percent
   (for example `[/ RUNNING 00:12 48%] Secure Boot 2023 audit`), and Windows Terminal
   shows progress on the tab and taskbar. It says `WAITING FOR INPUT` when a prompt waits for you.
@@ -254,6 +256,24 @@ to the log file. Build older than Windows 10 1703 (no `mbr2gpt`): exit `2`.
   `AvailableUpdates` bitmask and error decoder, script inspector, reference docs).
   `npm run dev` starts it.
 
+## Dependency check at start
+
+Before anything is read or changed, all three scripts check that this PC can run them
+(shared `Toolkit-DependencyCheck`) and print one line per problem with an `Action:` line.
+
+| Item | Result when missing | Action shown |
+| :--- | :--- | :--- |
+| Windows 10 or later (build 10240+) | Stops, exit `1` | Use a supported Windows version |
+| Administrator | Stops, exit `1` | Run as administrator |
+| PowerShell 5.1 or later, FullLanguage mode | Stops, exit `1` | Update Windows / ask the administrator to allow the tool |
+| `Get-CimInstance` (all), `Get-ScheduledTask` and `Start-ScheduledTask` (Update) | Stops, exit `1` | `/ForcePS5` under PowerShell 7, otherwise repair Windows |
+| `Confirm-SecureBootUEFI`, `Get-SecureBootUEFI`, `Get-Tpm`, `Get-BitLockerVolume` | Warning; the registry fallbacks are used | none needed |
+| 32-bit PowerShell on 64-bit Windows | Warning | Start from the `.cmd`, which opens 64-bit PowerShell |
+| PowerShell 7 | Information, or a warning when the installed 7.x is out of support | Whether it can be installed safely and the exact command; optional, the scripts use Windows PowerShell 5.1 |
+
+The Main and Compat editions stay separate: running the wrong one still ends with exit
+code `11` and names the right script.
+
 ---
 
 ## Sources
@@ -274,6 +294,8 @@ to the log file. Build older than Windows 10 1703 (no `mbr2gpt`): exit `2`.
 - [Win32_Tpm class](https://learn.microsoft.com/en-us/windows/win32/secprov/win32-tpm) - Microsoft Learn: TPM version.
 - [What's new in Windows 11, version 25H2](https://learn.microsoft.com/en-us/windows/whats-new/whats-new-windows-11-version-25h2) - Microsoft Learn: build 26200 boundary between the main and compatibility scripts.
 - [Security identifiers](https://learn.microsoft.com/en-us/windows-server/identity/ad-ds/manage/understand-security-identifiers) - Microsoft Learn: the High and System mandatory level SIDs (`S-1-16-12288`, `S-1-16-16384`) that the shared launcher checks for administrator rights.
+- [Install PowerShell 7 on Windows](https://learn.microsoft.com/en-us/powershell/scripting/install/installing-powershell-on-windows) - Microsoft Learn: PowerShell 7 installs side by side with Windows PowerShell 5.1, x64 and Arm64 packages only, and the winget and MSI commands the dependency check shows.
+- [PowerShell Support Lifecycle](https://learn.microsoft.com/en-us/powershell/scripting/install/powershell-support-lifecycle) - Microsoft Learn: which PowerShell 7 releases are still supported, used for the dependency check's PowerShell 7 advice.
 
 ## License
 
