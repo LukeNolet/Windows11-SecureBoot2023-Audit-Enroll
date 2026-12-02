@@ -5,7 +5,23 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [4.4.0] - 2026-12-02
+
+### Added
+- **Dependency check at start** (shared `Toolkit-DependencyCheck`): Windows build,
+  Administrator, PowerShell version and language mode, required and optional commands, 32-bit
+  PowerShell, and whether PowerShell 7 can be installed safely, each with an `Action:`
+  line. Nothing is changed when it blocks (exit `1`).
+- Each script now has a host-callable `Invoke-SbChecks` (work only) next to its standalone
+  `Invoke-SbTool` session, so an all-in-one script or the Event Viewer tool can run the
+  audit without the session wrapper. Internal functions carry the `Sb` prefix.
+
+### Changed
+- Logging is in the `logs` folder next to the script only (no `%PUBLIC%` or `%TEMP%`
+  fallback), very detailed (environment snapshot, commands, errors with stack) and not shown
+  in the terminal; the last 20 runs are kept.
+- Shared components and launchers synced to Powershell-sub-components- 1.9.0 (elevation
+  opens Windows Terminal directly, one window hop fewer).
 
 ### Fixed
 - **Session output kept at the end of a PowerShell 7 run.** Shared

@@ -1,6 +1,6 @@
 # ============================================================================
 # Component : LegacyBios-Readiness
-# Version   : 4.3.1
+# Version   : 4.4.0
 # Requires  : Windows PowerShell 5.1, Set-StrictMode 2.0 safe
 # Depends on: SecureBoot-Common.ps1, components/shared/Toolkit-SafeHelpers.ps1,
 #             Toolkit-Activity.ps1 (Invoke-ToolkitProcessWithActivity)
@@ -20,7 +20,7 @@ Set-StrictMode -Version 2.0
 # MBR2GPT ships with Windows 10 1703 (build 15063) and later.
 $script:LbMbr2GptMinBuild = 15063
 
-function Get-LbSystemDiskNumber {
+function Get-SbLegacySystemDiskNumber {
     # mbr2gpt converts the "system disk" when /disk is not given: the disk that DiskPart
     # SELECT DISK SYSTEM picks, the one with the active system partition (Microsoft Learn,
     # MBR2GPT.EXE). That can differ from the disk that holds Windows, for example when
@@ -39,14 +39,14 @@ function Get-LbSystemDiskNumber {
     return $WindowsDiskNumber
 }
 
-function Get-LbSystemDiskInfo {
+function Get-SbLegacySystemDiskInfo {
     # System disk = disk with the active system partition (what mbr2gpt converts), see
-    # Get-LbSystemDiskNumber. MBR type 5 and 15 are extended partitions, which mbr2gpt
+    # Get-SbLegacySystemDiskNumber. MBR type 5 and 15 are extended partitions, which mbr2gpt
     # cannot convert.
     $letter = ([string]$env:SystemDrive).TrimEnd(':')
     $winPart = Get-Partition -DriveLetter $letter -ErrorAction Stop
     $winDisk = [int]$winPart.DiskNumber
-    $sysDisk = Get-LbSystemDiskNumber -WindowsDiskNumber $winDisk
+    $sysDisk = Get-SbLegacySystemDiskNumber -WindowsDiskNumber $winDisk
     $disk = Get-Disk -Number $sysDisk -ErrorAction Stop
     $parts = @(Get-Partition -DiskNumber $sysDisk -ErrorAction Stop)
     $extended = 0
@@ -71,7 +71,7 @@ function Get-LbSystemDiskInfo {
     }
 }
 
-function Get-LbMbr2GptResultText {
+function Get-SbLegacyMbr2GptResultText {
     param([int]$Code)
     switch ($Code) {
         0 { return 'validation passed' }
@@ -90,7 +90,7 @@ function Get-LbMbr2GptResultText {
     }
 }
 
-function Invoke-LbMbr2GptValidate {
+function Invoke-SbLegacyMbr2GptValidate {
     param([int]$DiskNumber)
     $exe = Join-Path $env:SystemRoot 'System32\mbr2gpt.exe'
     if (-not (Test-Path -LiteralPath $exe)) {
@@ -106,10 +106,10 @@ function Invoke-LbMbr2GptValidate {
     $argList = @('/validate', ('/disk:' + $DiskNumber), '/allowFullOS')
     if ($logDir) { $argList += ('/logs:"' + $logDir + '"') }
     $r = Invoke-ToolkitProcessWithActivity -FilePath $exe -ArgumentList ($argList -join ' ') -Label 'mbr2gpt /validate (read-only)'
-    return New-Object PSObject -Property @{ Ran = $true; ExitCode = [int]$r.ExitCode; LogDir = $logDir; Detail = (Get-LbMbr2GptResultText -Code ([int]$r.ExitCode)) }
+    return New-Object PSObject -Property @{ Ran = $true; ExitCode = [int]$r.ExitCode; LogDir = $logDir; Detail = (Get-SbLegacyMbr2GptResultText -Code ([int]$r.ExitCode)) }
 }
 
-function Write-LbSteps {
+function Write-SbLegacySteps {
     param(
         [bool]$NeedsConvert,
         [bool]$BitLockerOn
@@ -140,7 +140,7 @@ function Write-LbSteps {
     Write-Host '    to check the Secure Boot 2023 certificates.' -ForegroundColor White
 }
 
-function Invoke-LegacyBiosReadiness {
+function Invoke-SbLegacyBiosReadiness {
     $os = Get-SbOsInfo
     Write-SbBanner -Title 'Legacy BIOS to UEFI Readiness Check (read-only)' -OsInfo $os
 
@@ -172,7 +172,7 @@ function Invoke-LegacyBiosReadiness {
 
     # [3/4] System disk and mbr2gpt validation
     Set-ToolkitActivityStep -Step 3 -Label 'System disk layout and mbr2gpt validation' -Percent 40
-    $disk = Get-LbSystemDiskInfo
+    $disk = Get-SbLegacySystemDiskInfo
     Write-Host ('[3/4] System disk         : disk ' + $disk.DiskNumber + ', ' + $disk.FriendlyName + ', ' + $disk.SizeGB + ' GB, ' + $disk.PartitionStyle + ', ' + $disk.PartitionCount + ' partitions')
     if ([int]$disk.WindowsDisk -ne [int]$disk.DiskNumber) {
         Write-Host ('      Windows is on disk ' + $disk.WindowsDisk + ', but the active system partition is on disk ' + $disk.DiskNumber + '. mbr2gpt converts disk ' + $disk.DiskNumber + '.') -ForegroundColor Yellow
@@ -190,7 +190,7 @@ function Invoke-LegacyBiosReadiness {
             Write-Host ('      ' + $disk.PrimaryCount + ' primary partitions. mbr2gpt allows at most 3.') -ForegroundColor Red
             $blocker = $true
         }
-        $v = Invoke-LbMbr2GptValidate -DiskNumber $disk.DiskNumber
+        $v = Invoke-SbLegacyMbr2GptValidate -DiskNumber $disk.DiskNumber
         if (-not $v.Ran) {
             Write-Host ('      mbr2gpt validation : not run (' + $v.Detail + ')') -ForegroundColor Red
             $blocker = $true
@@ -217,7 +217,7 @@ function Invoke-LegacyBiosReadiness {
     $bl = Get-SbBitLockerStatus -Drive $env:SystemDrive
     Write-Host ('[4/4] BitLocker (' + $env:SystemDrive + ')    : ' + $bl.Detail) -ForegroundColor $(if ($bl.Active) { 'Yellow' } else { 'Green' })
 
-    Write-LbSteps -NeedsConvert $needsConvert -BitLockerOn ([bool]$bl.Active)
+    Write-SbLegacySteps -NeedsConvert $needsConvert -BitLockerOn ([bool]$bl.Active)
     Write-Host ''
     if ($blocker) {
         Write-Host ' RESULT: NOT READY. Fix the items in red, then run this check again.' -ForegroundColor Red

@@ -1,6 +1,6 @@
 # ============================================================================
 # Component : SecureBoot-Audit
-# Version   : 4.3.1
+# Version   : 4.4.0
 # Requires  : Windows PowerShell 5.1, Set-StrictMode 2.0 safe
 # Depends on: SecureBoot-Common.ps1, components/shared/Toolkit-SafeHelpers.ps1
 # Purpose   : Read-only Secure Boot 2023 readiness audit: UEFI and Secure Boot
@@ -10,7 +10,7 @@
 # ============================================================================
 Set-StrictMode -Version 2.0
 
-function Show-TpmReadiness {
+function Show-SbTpmReadiness {
     param(
         [bool]$IsWin11,
         [System.Collections.Generic.List[string]]$Advisories
@@ -70,7 +70,7 @@ function Show-TpmReadiness {
     }
 }
 
-function Show-CertInventory {
+function Show-SbCertInventory {
     param($Certs)
     # The 2011 certificates reached their expiry dates in 2026 (KEK CA 2011 and UEFI CA 2011
     # in June, Windows Production PCA 2011 in October). Devices keep booting, but they can
@@ -108,7 +108,7 @@ function Get-SbRebootEventStartTime {
     return $since
 }
 
-function Invoke-ServicingAndEventAudit {
+function Invoke-SbServicingAndEventAudit {
     param(
         $Certs,
         [System.Collections.Generic.List[string]]$ActionItems,
@@ -117,10 +117,10 @@ function Invoke-ServicingAndEventAudit {
     $sbPath   = 'HKLM:\SYSTEM\CurrentControlSet\Control\SecureBoot'
     $servPath = 'HKLM:\SYSTEM\CurrentControlSet\Control\SecureBoot\Servicing'
 
-    $availU32    = ConvertTo-UInt32Safe -Value (Get-ToolkitRegValue -Path $sbPath   -Name 'AvailableUpdates')
+    $availU32    = ConvertTo-SbUInt32Safe -Value (Get-ToolkitRegValue -Path $sbPath   -Name 'AvailableUpdates')
     $optOut      = Get-ToolkitRegValue -Path $sbPath   -Name 'HighConfidenceOptOut'
     $muOptIn     = Get-ToolkitRegValue -Path $sbPath   -Name 'MicrosoftUpdateManagedOptIn'
-    $availPolU32 = ConvertTo-UInt32Safe -Value (Get-ToolkitRegValue -Path $servPath -Name 'AvailableUpdatesPolicy')
+    $availPolU32 = ConvertTo-SbUInt32Safe -Value (Get-ToolkitRegValue -Path $servPath -Name 'AvailableUpdatesPolicy')
     # Documented names are ConfidenceLevel and BucketHash; older builds used BucketConfidenceLevel / BucketId
     $bucketConf  = Get-ToolkitRegValue -Path $servPath -Name 'ConfidenceLevel'
     if ($null -eq $bucketConf) { $bucketConf = Get-ToolkitRegValue -Path $servPath -Name 'BucketConfidenceLevel' }
@@ -128,7 +128,7 @@ function Invoke-ServicingAndEventAudit {
     if ($null -eq $bucketId) { $bucketId = Get-ToolkitRegValue -Path $servPath -Name 'BucketId' }
     $status      = Get-ToolkitRegValue -Path $servPath -Name 'UEFICA2023Status'
     $capable     = Get-ToolkitRegValue -Path $servPath -Name 'WindowsUEFICA2023Capable'
-    $errU32      = ConvertTo-UInt32Safe -Value (Get-ToolkitRegValue -Path $servPath -Name 'UEFICA2023Error')
+    $errU32      = ConvertTo-SbUInt32Safe -Value (Get-ToolkitRegValue -Path $servPath -Name 'UEFICA2023Error')
     $errEvent    = Get-ToolkitRegValue -Path $servPath -Name 'UEFICA2023ErrorEvent'
 
     $fw     = Get-SbFirmwareInfo
@@ -140,10 +140,10 @@ function Invoke-ServicingAndEventAudit {
     $revocationBits      = ($null -ne $availU32) -and (($availU32 -band 0x0682) -ne 0)
     $isStaged            = $pendingAdditiveBits -or ($status -eq 'InProgress') -or ($status -eq 'PendingReboot')
 
-    $sbTaskInfo = Get-SecureBootTaskSafe
+    $sbTaskInfo = Get-SbTaskSafe
     $sbBins     = @(Get-ChildItem -LiteralPath (Join-Path $env:WINDIR 'System32\SecureBootUpdates') -Filter '*.bin' -ErrorAction SilentlyContinue)
 
-    $winCs      = Get-WinCsSecureBootStatus
+    $winCs      = Get-SbWinCsSecureBootStatus
 
     # TPM-WMI events (System log), Microsoft KB5016061: 1808 = device has updated
     # Secure Boot CA/keys, 1801 = certificates updated but not yet applied to firmware,
@@ -175,9 +175,9 @@ function Invoke-ServicingAndEventAudit {
     }
     Write-Host ('      - UEFICA2023Status       : ' + $(if ($status) { $status } else { 'NotStarted / Not Reported' })) -ForegroundColor $(if ($status -eq 'Updated') {'Green'} elseif ($status -eq 'InProgress' -or $status -eq 'PendingReboot') {'Cyan'} elseif ($status -eq 'Failed') {'Red'} else {'White'})
     Write-Host ('      - WindowsUEFICA2023Cap.  : ' + $capableText) -ForegroundColor $(if ($capable -eq 2) {'Green'} elseif ($capable -eq 1) {'Cyan'} else {'Yellow'})
-    Write-Host ('      - AvailableUpdates       : ' + $(if ($null -ne $availU32) { ('0x{0:X4}' -f $availU32) + ' [' + (Format-AvailableUpdatesFlags -Mask $availU32) + ']' } else { 'Not Set' }))
+    Write-Host ('      - AvailableUpdates       : ' + $(if ($null -ne $availU32) { ('0x{0:X4}' -f $availU32) + ' [' + (Format-SbAvailableUpdatesFlags -Mask $availU32) + ']' } else { 'Not Set' }))
     if ($null -ne $availPolU32) {
-        Write-Host ('      - AvailableUpdatesPolicy : ' + ('0x{0:X4}' -f $availPolU32) + ' [' + (Format-AvailableUpdatesFlags -Mask $availPolU32) + ']') -ForegroundColor Cyan
+        Write-Host ('      - AvailableUpdatesPolicy : ' + ('0x{0:X4}' -f $availPolU32) + ' [' + (Format-SbAvailableUpdatesFlags -Mask $availPolU32) + ']') -ForegroundColor Cyan
     }
     if ($revocationBits) {
         Write-Host '      - [!] DBX REVOCATION BIT : Irreversible revocation/anti-rollback flag detected in AvailableUpdates!' -ForegroundColor Red
@@ -240,7 +240,7 @@ function Invoke-ServicingAndEventAudit {
         $hexErr      = '0x{0:X8}' -f $errU32
         $errEvSuffix = if ($null -ne $errEvent -and [int]$errEvent -ne 0) { " (Event ID $errEvent)" } else { '' }
         Write-Host ('      - Last Servicing Error   : ' + $hexErr + $errEvSuffix) -ForegroundColor Red
-        Write-Host ('        Detail                 : ' + (Get-SecureBootErrorDescription -HexCode $hexErr)) -ForegroundColor Yellow
+        Write-Host ('        Detail                 : ' + (Get-SbErrorDescription -HexCode $hexErr)) -ForegroundColor Yellow
         if (-not $fully2023Ready) {
             $ActionItems.Add('RESOLVE SERVICING ERROR (' + $hexErr + $errEvSuffix + '): Previous Secure Boot update reported an error. Install latest OEM BIOS/UEFI firmware and Windows Cumulative Updates, then run ' + $script:SbUpdateScript + '.')
         }
@@ -253,7 +253,7 @@ function Invoke-ServicingAndEventAudit {
     }
 }
 
-function Show-EndpointSecurity {
+function Show-SbEndpointSecurity {
     $avList = New-Object System.Collections.Generic.List[string]
     try {
         $scAv = @(Get-CimInstance -Namespace 'root\SecurityCenter2' -ClassName 'AntivirusProduct' -ErrorAction Stop)
@@ -291,7 +291,7 @@ function Show-EndpointSecurity {
     return ,$avList
 }
 
-function Show-AuditVerdictAndWarnings {
+function Show-SbAuditVerdictAndWarnings {
     param(
         [bool]$BlockerFound,
         $Certs,
@@ -393,7 +393,7 @@ function Show-AuditVerdictAndWarnings {
     Write-Host '****************************************************************************' -ForegroundColor Red
 }
 
-function Invoke-SecureBootAudit {
+function Invoke-SbAudit {
     $os = Get-SbOsInfo
     $title = if ($script:SbTrack -eq 'Main') { 'Secure Boot 2023 Readiness Audit (Windows 11 25H2 and newer, read-only)' } else { 'Secure Boot 2023 Readiness Audit (Windows 10 and Windows 11 24H2 and older, read-only)' }
     Write-SbBanner -Title $title -OsInfo $os
@@ -406,7 +406,7 @@ function Invoke-SecureBootAudit {
 
     # [1/8] UEFI Boot Mode & Secure Boot State
     Set-SbProgress -State 1 -Percent 15
-    $sbInfo = Get-SecureBootStateSafe
+    $sbInfo = Get-SbStateSafe
     if (-not $sbInfo.Supported) {
         Write-Host ('[1/8] Secure Boot state   : NOT AVAILABLE, PC boots in Legacy BIOS (CSM) mode (' + $sbInfo.Source + ')') -ForegroundColor Red
         Write-SbLegacyBiosRedirect
@@ -441,26 +441,26 @@ function Invoke-SecureBootAudit {
 
     # [3/8] TPM Hardware & Spec Version (TPM 1.2 vs TPM 2.0)
     Set-SbProgress -State 1 -Percent 35
-    Show-TpmReadiness -IsWin11 $os.IsWin11 -Advisories $advisories
+    Show-SbTpmReadiness -IsWin11 $os.IsWin11 -Advisories $advisories
 
     # [4/8] & [5/8] Enrolled UEFI DB & KEK Certificates
     Set-SbProgress -State 1 -Percent 48
-    $certs = Get-UefiCertInventory
+    $certs = Get-SbUefiCertInventory
     if ($null -ne $certs.DbError) {
         Write-Host ('[4/8] UEFI db certificates: ERROR reading the db variable (' + $certs.DbError + ')') -ForegroundColor Red
         Set-SbProgress -State 2 -Percent 100
         $script:ExitCode = 1
         return
     }
-    Show-CertInventory -Certs $certs
+    Show-SbCertInventory -Certs $certs
 
     # [6/8] Servicing Status, Policy, Firmware Telemetry & TPM-WMI Events
     Set-SbProgress -State 1 -Percent 72
-    $servicing = Invoke-ServicingAndEventAudit -Certs $certs -ActionItems $actionItems -Advisories $advisories
+    $servicing = Invoke-SbServicingAndEventAudit -Certs $certs -ActionItems $actionItems -Advisories $advisories
 
     # [7/8] Endpoint Security & Defender Tamper Protection
     Set-SbProgress -State 1 -Percent 84
-    $avList = Show-EndpointSecurity
+    $avList = Show-SbEndpointSecurity
 
     # [8/8] BitLocker / Device Encryption & Recovery Key Check
     Set-SbProgress -State 1 -Percent 92
@@ -472,5 +472,5 @@ function Invoke-SecureBootAudit {
         Write-Host ('      - Recovery Protector   : ' + $recText) -ForegroundColor $(if ($bl.HasRecoveryPassword -eq $true) {'Cyan'} else {'Red'})
     }
 
-    Show-AuditVerdictAndWarnings -BlockerFound $blockerFound -Certs $certs -Servicing $servicing -AvList $avList -BitLocker $bl -RecText $recText -ActionItems $actionItems -Advisories $advisories
+    Show-SbAuditVerdictAndWarnings -BlockerFound $blockerFound -Certs $certs -Servicing $servicing -AvList $avList -BitLocker $bl -RecText $recText -ActionItems $actionItems -Advisories $advisories
 }

@@ -34,15 +34,15 @@ BeforeAll {
 
 Describe 'AvailableUpdates helpers' {
     It 'names every bit of the recommended 0x5944 mask and no revocation bit' {
-        $t = Format-AvailableUpdatesFlags -Mask 0x5944
+        $t = Format-SbAvailableUpdatesFlags -Mask 0x5944
         foreach ($bit in @('0x0004', '0x0040', '0x0100', '0x0800', '0x1000', '0x4000')) { $t | Should -Match $bit }
         foreach ($bit in @('0x0002', '0x0080', '0x0200', '0x0400')) { $t | Should -Not -Match $bit }
     }
-    It 'shows None for 0' { Format-AvailableUpdatesFlags -Mask 0 | Should -Be 'None' }
+    It 'shows None for 0' { Format-SbAvailableUpdatesFlags -Mask 0 | Should -Be 'None' }
     It 'converts a negative DWORD read from the registry to its unsigned value' {
-        ConvertTo-UInt32Safe -Value -1 | Should -Be ([uint32]4294967295)
-        ConvertTo-UInt32Safe -Value 0x5944 | Should -Be ([uint32]0x5944)
-        ConvertTo-UInt32Safe -Value $null | Should -BeNullOrEmpty
+        ConvertTo-SbUInt32Safe -Value -1 | Should -Be ([uint32]4294967295)
+        ConvertTo-SbUInt32Safe -Value 0x5944 | Should -Be ([uint32]0x5944)
+        ConvertTo-SbUInt32Safe -Value $null | Should -BeNullOrEmpty
     }
 }
 
@@ -62,16 +62,16 @@ Describe 'Test-SbTrackMatchesOs' {
     }
 }
 
-Describe 'Get-SecureBootStateSafe' {
+Describe 'Get-SbStateSafe' {
     It 'reports Legacy BIOS from PEFirmwareType 1 even if the SecureBoot State key exists' {
         Mock Get-ToolkitRegValue { 1 } -ParameterFilter { $Name -eq 'PEFirmwareType' }
         Mock Get-ToolkitRegValue { 0 } -ParameterFilter { $Name -eq 'UEFISecureBootEnabled' }
-        (Get-SecureBootStateSafe).Supported | Should -BeFalse
+        (Get-SbStateSafe).Supported | Should -BeFalse
     }
     It 'uses Confirm-SecureBootUEFI on UEFI' {
         Mock Get-ToolkitRegValue { 2 } -ParameterFilter { $Name -eq 'PEFirmwareType' }
         Mock Confirm-SecureBootUEFI { $true }
-        $s = Get-SecureBootStateSafe
+        $s = Get-SbStateSafe
         $s.Supported | Should -BeTrue
         $s.Enabled | Should -BeTrue
     }
@@ -79,17 +79,17 @@ Describe 'Get-SecureBootStateSafe' {
         Mock Get-ToolkitRegValue { 2 } -ParameterFilter { $Name -eq 'PEFirmwareType' }
         Mock Get-ToolkitRegValue { 0 } -ParameterFilter { $Name -eq 'UEFISecureBootEnabled' }
         Mock Confirm-SecureBootUEFI { throw 'not supported' }
-        $s = Get-SecureBootStateSafe
+        $s = Get-SbStateSafe
         $s.Supported | Should -BeTrue
         $s.Enabled | Should -BeFalse
     }
 }
 
-Describe 'Get-UefiCertInventory' {
+Describe 'Get-SbUefiCertInventory' {
     It 'finds the 2023 certificates and sees no third-party gap' {
         Mock Get-SecureBootUEFI { New-SbVar @('Microsoft Windows Production PCA 2011', 'Windows UEFI CA 2023', 'Microsoft Corporation UEFI CA 2011', 'Microsoft UEFI CA 2023', 'Microsoft Option ROM UEFI CA 2023') } -ParameterFilter { $Name -eq 'db' }
         Mock Get-SecureBootUEFI { New-SbVar @('Microsoft Corporation KEK CA 2011', 'Microsoft Corporation KEK 2K CA 2023') } -ParameterFilter { $Name -eq 'KEK' }
-        $c = Get-UefiCertInventory
+        $c = Get-SbUefiCertInventory
         $c.Has2023 | Should -BeTrue
         $c.Kek2023 | Should -BeTrue
         $c.Needs3p2023 | Should -BeFalse
@@ -97,7 +97,7 @@ Describe 'Get-UefiCertInventory' {
     It 'needs the third-party 2023 CAs when only the 2011 third-party CA is present' {
         Mock Get-SecureBootUEFI { New-SbVar @('Microsoft Windows Production PCA 2011', 'Microsoft Corporation UEFI CA 2011') } -ParameterFilter { $Name -eq 'db' }
         Mock Get-SecureBootUEFI { New-SbVar @('Microsoft Corporation KEK CA 2011') } -ParameterFilter { $Name -eq 'KEK' }
-        $c = Get-UefiCertInventory
+        $c = Get-SbUefiCertInventory
         $c.Has2023 | Should -BeFalse
         $c.Has3p2023 | Should -BeFalse
         $c.Needs3p2023 | Should -BeTrue
@@ -106,14 +106,14 @@ Describe 'Get-UefiCertInventory' {
     It 'does not read "Microsoft Option ROM UEFI CA 2023" as "Microsoft UEFI CA 2023"' {
         Mock Get-SecureBootUEFI { New-SbVar @('Microsoft Corporation UEFI CA 2011', 'Microsoft Option ROM UEFI CA 2023') } -ParameterFilter { $Name -eq 'db' }
         Mock Get-SecureBootUEFI { $null } -ParameterFilter { $Name -eq 'KEK' }
-        $c = Get-UefiCertInventory
+        $c = Get-SbUefiCertInventory
         $c.HasOptRom2023 | Should -BeTrue
         $c.Has3p2023 | Should -BeFalse
         $c.KekQueried | Should -BeFalse
     }
     It 'reports a db read error' {
         Mock Get-SecureBootUEFI { throw 'privilege not held' } -ParameterFilter { $Name -eq 'db' }
-        (Get-UefiCertInventory).DbError | Should -Match 'privilege'
+        (Get-SbUefiCertInventory).DbError | Should -Match 'privilege'
     }
 }
 
@@ -147,37 +147,37 @@ Describe 'Get-SbBitLockerStatus' {
     }
 }
 
-Describe 'Invoke-BitLockerSafetyGate' {
+Describe 'Invoke-SbBitLockerSafetyGate' {
     BeforeEach {
         $script:ExitCode = 0
         Mock Get-SbBitLockerStatus { [pscustomobject]@{ Active = $true; State = 'On'; Detail = 'On'; HasRecoveryPassword = $true; RequiresBootInput = $false; Source = 'Test' } }
-        Mock Read-YesNoPrompt { $true }
+        Mock Read-SbYesNoPrompt { $true }
     }
     It 'plans a 2-restart suspension for choice 1' {
         Mock Read-SbInput { '1' }
-        $p = Invoke-BitLockerSafetyGate
+        $p = Invoke-SbBitLockerSafetyGate
         $p.Passed | Should -BeTrue
         $p.RebootCount | Should -Be 2
         $p.NeedsSuspend | Should -BeTrue
     }
     It 'plans an indefinite suspension (-rc 0) for choice 2' {
         Mock Read-SbInput { '2' }
-        (Invoke-BitLockerSafetyGate).RebootCount | Should -Be 0
+        (Invoke-SbBitLockerSafetyGate).RebootCount | Should -Be 0
     }
     It 'cancels with exit 6 for Q (nothing changed)' {
         Mock Read-SbInput { 'Q' }
-        (Invoke-BitLockerSafetyGate).Passed | Should -BeFalse
+        (Invoke-SbBitLockerSafetyGate).Passed | Should -BeFalse
         $script:ExitCode | Should -Be 6
     }
     It 'stops with exit 2 when the recovery key backup is not confirmed' {
-        Mock Read-YesNoPrompt { $false }
-        (Invoke-BitLockerSafetyGate).Passed | Should -BeFalse
+        Mock Read-SbYesNoPrompt { $false }
+        (Invoke-SbBitLockerSafetyGate).Passed | Should -BeFalse
         $script:ExitCode | Should -Be 2
     }
     It 'needs CONTINUE when the BitLocker state is unknown' {
         Mock Get-SbBitLockerStatus { [pscustomobject]@{ Active = $false; State = 'Unknown'; Detail = '?'; HasRecoveryPassword = $null; RequiresBootInput = $false; Source = '' } }
         Mock Read-ToolkitTypedConfirmation { $false }
-        (Invoke-BitLockerSafetyGate).Passed | Should -BeFalse
+        (Invoke-SbBitLockerSafetyGate).Passed | Should -BeFalse
         $script:ExitCode | Should -Be 2
         Should -Invoke Read-ToolkitTypedConfirmation -ParameterFilter { $Word -eq 'CONTINUE' }
     }
@@ -199,7 +199,7 @@ Describe 'Confirm-SbEnrollment' {
     }
 }
 
-Describe 'Invoke-AvailableUpdatesStaging' {
+Describe 'Invoke-SbAvailableUpdatesStaging' {
     BeforeEach {
         $script:ExitCode = 0
         Mock Test-Path { $true } -ParameterFilter { $LiteralPath -like 'HKLM:*' }
@@ -212,21 +212,21 @@ Describe 'Invoke-AvailableUpdatesStaging' {
     It 'merges the mask into AvailableUpdates (keeping existing bits) and starts the task' {
         Mock Get-ToolkitRegValue { 0x4000 } -ParameterFilter { $Name -eq 'AvailableUpdates' }
         Mock New-ItemProperty { }
-        Invoke-AvailableUpdatesStaging -TargetMask 0x0040 -SuspendMode 'NotNeeded'
+        Invoke-SbAvailableUpdatesStaging -TargetMask 0x0040 -SuspendMode 'NotNeeded'
         $script:ExitCode | Should -Be 0
         Should -Invoke New-ItemProperty -Times 1 -Exactly -ParameterFilter { $Name -eq 'AvailableUpdates' -and $Value -eq 0x4040 }
         Should -Invoke Start-ScheduledTask -Times 1 -Exactly
     }
     It 'turns BitLocker back on when the registry write fails after this run suspended it (exit 7)' {
         Mock New-ItemProperty { throw 'Access is denied' }
-        Invoke-AvailableUpdatesStaging -TargetMask 0x5944 -SuspendMode 'Indefinite' -SuspendedByThisRun $true
+        Invoke-SbAvailableUpdatesStaging -TargetMask 0x5944 -SuspendMode 'Indefinite' -SuspendedByThisRun $true
         $script:ExitCode | Should -Be 7
         Should -Invoke Resume-SbBitLocker -Times 1 -Exactly
         Should -Invoke Start-ScheduledTask -Times 0 -Exactly
     }
     It 'leaves BitLocker alone on a failed write when this run did not suspend it' {
         Mock New-ItemProperty { throw 'Access is denied' }
-        Invoke-AvailableUpdatesStaging -TargetMask 0x5944 -SuspendMode 'NotNeeded'
+        Invoke-SbAvailableUpdatesStaging -TargetMask 0x5944 -SuspendMode 'NotNeeded'
         $script:ExitCode | Should -Be 7
         Should -Invoke Resume-SbBitLocker -Times 0 -Exactly
     }
@@ -234,28 +234,28 @@ Describe 'Invoke-AvailableUpdatesStaging' {
 
 Describe 'Legacy BIOS readiness helpers' {
     It 'names every documented mbr2gpt return code' {
-        foreach ($c in @(0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 100)) { Get-LbMbr2GptResultText -Code $c | Should -Not -Match '^return code' }
-        Get-LbMbr2GptResultText -Code 6 | Should -Match 'encrypted'
-        Get-LbMbr2GptResultText -Code 42 | Should -Be 'return code 42'
+        foreach ($c in @(0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 100)) { Get-SbLegacyMbr2GptResultText -Code $c | Should -Not -Match '^return code' }
+        Get-SbLegacyMbr2GptResultText -Code 6 | Should -Match 'encrypted'
+        Get-SbLegacyMbr2GptResultText -Code 42 | Should -Be 'return code 42'
     }
     It 'uses the disk with the system partition, which mbr2gpt converts' {
         Mock Get-Partition { @(
             [pscustomobject]@{ DiskNumber = 0; IsSystem = $true; IsActive = $true }
             [pscustomobject]@{ DiskNumber = 1; IsSystem = $false; IsActive = $false }
         ) }
-        Get-LbSystemDiskNumber -WindowsDiskNumber 1 | Should -Be 0
+        Get-SbLegacySystemDiskNumber -WindowsDiskNumber 1 | Should -Be 0
     }
     It 'keeps the Windows disk when it holds the system partition' {
         Mock Get-Partition { @(
             [pscustomobject]@{ DiskNumber = 2; IsSystem = $false; IsActive = $true }
             [pscustomobject]@{ DiskNumber = 0; IsSystem = $true; IsActive = $true }
         ) }
-        Get-LbSystemDiskNumber -WindowsDiskNumber 0 | Should -Be 0
+        Get-SbLegacySystemDiskNumber -WindowsDiskNumber 0 | Should -Be 0
     }
     It 'falls back to the Windows disk when no system partition is reported' {
         Mock Get-Partition { @([pscustomobject]@{ DiskNumber = 3; IsSystem = $false; IsActive = $false }) }
-        Get-LbSystemDiskNumber -WindowsDiskNumber 3 | Should -Be 3
+        Get-SbLegacySystemDiskNumber -WindowsDiskNumber 3 | Should -Be 3
         Mock Get-Partition { throw 'Storage module missing' }
-        Get-LbSystemDiskNumber -WindowsDiskNumber 3 | Should -Be 3
+        Get-SbLegacySystemDiskNumber -WindowsDiskNumber 3 | Should -Be 3
     }
 }
