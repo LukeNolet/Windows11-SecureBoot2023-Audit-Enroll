@@ -16,6 +16,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   runs fall back. Synced from Powershell-sub-components- 1.10.1.
 
 ### Fixed
+- A run that stops because it is not elevated (`/NonInteractive`, or a declined or timed-out UAC question) now
+  writes `logs\Launcher_Debug.log` and prints one `[ABORTED]` line pointing to it, instead of writing no log and
+  printing several lines. Synced from Powershell-sub-components- 1.11.1 (launcher block). Needs only the
+  signed-in user.
 - PowerShell 7 installed from the Microsoft Store (MSIX, under `WindowsApps`) was reported as not
   installed, and the launcher ignored it and ran Windows PowerShell 5.1, because only the MSI path
   `%ProgramFiles%\PowerShell\7\pwsh.exe` was checked. The launcher block now tries the MSI path, the
