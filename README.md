@@ -255,7 +255,6 @@ to the log file. Build older than Windows 10 1703 (no `mbr2gpt`): exit `2`.
 * `src\`, `index.html`, `server.ts`: React/Vite web viewer (overview, gate simulator,
   `AvailableUpdates` bitmask and error decoder, script inspector, reference docs).
   `npm run dev` starts it.
-* AI assistants: read [GEMINI.md](GEMINI.md) before changing anything.
 
 ## Dependency check at start
 
