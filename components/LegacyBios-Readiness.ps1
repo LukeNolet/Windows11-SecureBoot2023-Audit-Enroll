@@ -35,7 +35,7 @@ function Get-SbLegacySystemDiskNumber {
             if (@($hits | Where-Object { [int]$_.DiskNumber -eq $WindowsDiskNumber }).Count -gt 0) { return $WindowsDiskNumber }
             return [int]$hits[0].DiskNumber
         }
-    } catch { }
+    } catch { if (Get-Command Write-ToolkitDebugOnly -ErrorAction Ignore) { Write-ToolkitDebugOnly ('[DEBUG] Get-SbLegacySystemDiskNumber: ' + $_.Exception.Message) } }
     return $WindowsDiskNumber
 }
 

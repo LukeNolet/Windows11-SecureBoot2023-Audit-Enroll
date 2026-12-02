@@ -81,7 +81,7 @@ function Invoke-SbTool {
 function Invoke-SbChecks {
     # Host entry: the read-only Secure Boot 2023 audit inside the caller's session.
     $build = 0
-    try { $build = [int](Get-ToolkitOsInfo).Build } catch {}
+    try { $build = [int](Get-ToolkitOsInfo).Build } catch { if (Get-Command Write-ToolkitDebugOnly -ErrorAction Ignore) { Write-ToolkitDebugOnly ('[DEBUG] Invoke-SbChecks: ' + $_.Exception.Message) } }
     $track = 'Compat'
     if ($build -ge 26200) { $track = 'Main' }
     Initialize-SbTrack -Track $track

@@ -2819,7 +2819,7 @@ function Get-SbStateSafe {
     try {
         $enabled = Confirm-SecureBootUEFI -ErrorAction Stop
         return New-Object PSObject -Property @{ Supported = $true; Enabled = [bool]$enabled; Source = 'Confirm-SecureBootUEFI' }
-    } catch { }
+    } catch { if (Get-Command Write-ToolkitDebugOnly -ErrorAction Ignore) { Write-ToolkitDebugOnly ('[DEBUG] Get-SbStateSafe: ' + $_.Exception.Message) } }
 
     # Layer 2: SecureBoot\State registry value, then PEFirmwareType = 2 (UEFI)
     $sbRegVal = Get-ToolkitRegValue -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\SecureBoot\State' -Name 'UEFISecureBootEnabled'
@@ -2840,7 +2840,7 @@ function Get-SbTaskSafe {
             $st = [string]$t.State
             return New-Object PSObject -Property @{ Exists = $true; Disabled = ($st -eq 'Disabled'); State = $st; Source = 'ScheduledTasks' }
         }
-    } catch { }
+    } catch { if (Get-Command Write-ToolkitDebugOnly -ErrorAction Ignore) { Write-ToolkitDebugOnly ('[DEBUG] Get-SbTaskSafe: ' + $_.Exception.Message) } }
 
     # Layer 2: Native schtasks.exe CLI fallback (older/minimal Windows 10 builds)
     try {
@@ -2854,7 +2854,7 @@ function Get-SbTaskSafe {
                 return New-Object PSObject -Property @{ Exists = $true; Disabled = $isDis; State = $st; Source = 'schtasks' }
             }
         }
-    } catch { }
+    } catch { if (Get-Command Write-ToolkitDebugOnly -ErrorAction Ignore) { Write-ToolkitDebugOnly ('[DEBUG] Get-SbTaskSafe: ' + $_.Exception.Message) } }
 
     return New-Object PSObject -Property @{ Exists = $false; Disabled = $false; State = 'NotFound'; Source = 'None' }
 }
@@ -2925,7 +2925,7 @@ function Get-SbUefiCertInventory {
             $inv.Kek2011    = ($kekText -match 'Microsoft Corporation KEK CA 2011')
             $inv.Kek2023    = ($kekText -match 'Microsoft Corporation KEK 2K CA 2023')
         }
-    } catch { }
+    } catch { if (Get-Command Write-ToolkitDebugOnly -ErrorAction Ignore) { Write-ToolkitDebugOnly ('[DEBUG] Get-SbUefiCertInventory: ' + $_.Exception.Message) } }
 
     return $inv
 }
@@ -2968,9 +2968,9 @@ function Get-SbFirmwareInfo {
         if ($null -ne $bios) {
             $ver = [string](Get-ToolkitSafeProperty -InputObject $bios -PropertyName 'SMBIOSBIOSVersion' -DefaultValue '')
             $rd = Get-ToolkitSafeProperty -InputObject $bios -PropertyName 'ReleaseDate' -DefaultValue $null
-            if ($null -ne $rd) { try { $date = ([datetime]$rd).ToString('yyyy-MM-dd') } catch { } }
+            if ($null -ne $rd) { try { $date = ([datetime]$rd).ToString('yyyy-MM-dd') } catch { if (Get-Command Write-ToolkitDebugOnly -ErrorAction Ignore) { Write-ToolkitDebugOnly ('[DEBUG] Get-SbFirmwareInfo: ' + $_.Exception.Message) } } }
         }
-    } catch { }
+    } catch { if (Get-Command Write-ToolkitDebugOnly -ErrorAction Ignore) { Write-ToolkitDebugOnly ('[DEBUG] Get-SbFirmwareInfo: ' + $_.Exception.Message) } }
     if ([string]::IsNullOrEmpty($ver)) {
         $ver  = [string](Get-ToolkitRegValue -Path 'HKLM:\HARDWARE\DESCRIPTION\System\BIOS' -Name 'BIOSVersion')
         $date = [string](Get-ToolkitRegValue -Path 'HKLM:\HARDWARE\DESCRIPTION\System\BIOS' -Name 'BIOSReleaseDate')
@@ -3049,7 +3049,7 @@ function Suspend-SbBitLocker {
         Import-Module BitLocker -DisableNameChecking -Verbose:$false -WarningAction SilentlyContinue -ErrorAction Stop
         Suspend-BitLocker -MountPoint $Drive -RebootCount ([int]$RebootCount) -ErrorAction Stop | Out-Null
         return $true
-    } catch { }
+    } catch { if (Get-Command Write-ToolkitDebugOnly -ErrorAction Ignore) { Write-ToolkitDebugOnly ('[DEBUG] Suspend-SbBitLocker: ' + $_.Exception.Message) } }
 
     # Layer 2: Official CIM Win32_EncryptableVolume.DisableKeyProtectors(DisableCount = 0..15)
     try {
@@ -3059,7 +3059,7 @@ function Suspend-SbBitLocker {
             $res = Invoke-CimMethod -InputObject $encVol -MethodName 'DisableKeyProtectors' -Arguments @{ DisableCount = [uint32]$RebootCount } -ErrorAction Stop
             if ($null -ne $res -and $res.ReturnValue -eq 0) { return $true }
         }
-    } catch { }
+    } catch { if (Get-Command Write-ToolkitDebugOnly -ErrorAction Ignore) { Write-ToolkitDebugOnly ('[DEBUG] Suspend-SbBitLocker: ' + $_.Exception.Message) } }
 
     # Layer 3: Native manage-bde CLI (-rc 0..15)
     try {
@@ -3068,7 +3068,7 @@ function Suspend-SbBitLocker {
             $r = Invoke-ToolkitNativeCommand -FilePath $bdeExe -Arguments @('-protectors', '-disable', $Drive, '-rc', [string][int]$RebootCount)
             if ($r.ExitCode -eq 0) { return $true }
         }
-    } catch { }
+    } catch { if (Get-Command Write-ToolkitDebugOnly -ErrorAction Ignore) { Write-ToolkitDebugOnly ('[DEBUG] Suspend-SbBitLocker: ' + $_.Exception.Message) } }
 
     return $false
 }
@@ -3083,7 +3083,7 @@ function Resume-SbBitLocker {
         Import-Module BitLocker -DisableNameChecking -Verbose:$false -WarningAction SilentlyContinue -ErrorAction Stop
         Resume-BitLocker -MountPoint $Drive -ErrorAction Stop | Out-Null
         return $true
-    } catch { }
+    } catch { if (Get-Command Write-ToolkitDebugOnly -ErrorAction Ignore) { Write-ToolkitDebugOnly ('[DEBUG] Resume-SbBitLocker: ' + $_.Exception.Message) } }
     try {
         $filter = "DriveLetter='" + $Drive.Replace("'", "''") + "'"
         $encVol = @(Get-CimInstance -Namespace 'root\CIMV2\Security\MicrosoftVolumeEncryption' -ClassName 'Win32_EncryptableVolume' -Filter $filter -ErrorAction Stop) | Select-Object -First 1
@@ -3091,14 +3091,14 @@ function Resume-SbBitLocker {
             $res = Invoke-CimMethod -InputObject $encVol -MethodName 'EnableKeyProtectors' -ErrorAction Stop
             if ($null -ne $res -and $res.ReturnValue -eq 0) { return $true }
         }
-    } catch { }
+    } catch { if (Get-Command Write-ToolkitDebugOnly -ErrorAction Ignore) { Write-ToolkitDebugOnly ('[DEBUG] Resume-SbBitLocker: ' + $_.Exception.Message) } }
     try {
         $bdeExe = Join-Path ([Environment]::SystemDirectory) 'manage-bde.exe'
         if (Test-Path -LiteralPath $bdeExe) {
             $r = Invoke-ToolkitNativeCommand -FilePath $bdeExe -Arguments @('-protectors', '-enable', $Drive)
             if ($r.ExitCode -eq 0) { return $true }
         }
-    } catch { }
+    } catch { if (Get-Command Write-ToolkitDebugOnly -ErrorAction Ignore) { Write-ToolkitDebugOnly ('[DEBUG] Resume-SbBitLocker: ' + $_.Exception.Message) } }
     return $false
 }
 
@@ -3160,7 +3160,7 @@ function Test-SbUefiAndComplianceGate {
             $kekText = [System.Text.Encoding]::ASCII.GetString($kekVar.Bytes) + ' ' + [System.Text.Encoding]::Unicode.GetString($kekVar.Bytes)
             $kek2023 = ($kekText -match 'Microsoft Corporation KEK 2K CA 2023')
         }
-    } catch { }
+    } catch { if (Get-Command Write-ToolkitDebugOnly -ErrorAction Ignore) { Write-ToolkitDebugOnly ('[DEBUG] Test-SbUefiAndComplianceGate: ' + $_.Exception.Message) } }
 
     $sbPath      = 'HKLM:\SYSTEM\CurrentControlSet\Control\SecureBoot'
     $servPath    = 'HKLM:\SYSTEM\CurrentControlSet\Control\SecureBoot\Servicing'
@@ -3510,7 +3510,7 @@ function Invoke-SbAvailableUpdatesStaging {
                 $r = Invoke-ToolkitNativeCommand -FilePath $schExe -Arguments @('/run', '/tn', '\Microsoft\Windows\PI\Secure-Boot-Update')
                 if ($r.ExitCode -eq 0) { $taskTriggered = $true }
             }
-        } catch { }
+        } catch { if (Get-Command Write-ToolkitDebugOnly -ErrorAction Ignore) { Write-ToolkitDebugOnly ('[DEBUG] Invoke-SbAvailableUpdatesStaging: ' + $_.Exception.Message) } }
     }
     if ($taskTriggered) {
         Write-Host '[PASS] Scheduled task triggered successfully.' -ForegroundColor Green
@@ -3544,8 +3544,8 @@ function Invoke-SbAvailableUpdatesStaging {
 
     $evtInfo = $null
     $evtErr  = $null
-    try { $evtInfo = @(Get-WinEvent -FilterHashtable @{ LogName = 'System'; ProviderName = 'Microsoft-Windows-TPM-WMI'; Id = 1801, 1808 } -MaxEvents 1 -ErrorAction Stop) | Select-Object -First 1 } catch { }
-    try { $evtErr  = @(Get-WinEvent -FilterHashtable @{ LogName = 'System'; ProviderName = 'Microsoft-Windows-TPM-WMI'; Id = 1032, 1795, 1796, 1797, 1798, 1802, 1803 } -MaxEvents 1 -ErrorAction Stop) | Select-Object -First 1 } catch { }
+    try { $evtInfo = @(Get-WinEvent -FilterHashtable @{ LogName = 'System'; ProviderName = 'Microsoft-Windows-TPM-WMI'; Id = 1801, 1808 } -MaxEvents 1 -ErrorAction Stop) | Select-Object -First 1 } catch { if (Get-Command Write-ToolkitDebugOnly -ErrorAction Ignore) { Write-ToolkitDebugOnly ('[DEBUG] Invoke-SbAvailableUpdatesStaging: ' + $_.Exception.Message) } }
+    try { $evtErr  = @(Get-WinEvent -FilterHashtable @{ LogName = 'System'; ProviderName = 'Microsoft-Windows-TPM-WMI'; Id = 1032, 1795, 1796, 1797, 1798, 1802, 1803 } -MaxEvents 1 -ErrorAction Stop) | Select-Object -First 1 } catch { if (Get-Command Write-ToolkitDebugOnly -ErrorAction Ignore) { Write-ToolkitDebugOnly ('[DEBUG] Invoke-SbAvailableUpdatesStaging: ' + $_.Exception.Message) } }
 
     $availDisplay = if ($null -eq $availAfter -or $availAfter -eq 0) {
         '0x0000 (Cleared / Processed)'
@@ -3769,7 +3769,7 @@ function Invoke-SbTool {
 function Invoke-SbChecks {
     # Host entry: the read-only Secure Boot 2023 audit inside the caller's session.
     $build = 0
-    try { $build = [int](Get-ToolkitOsInfo).Build } catch {}
+    try { $build = [int](Get-ToolkitOsInfo).Build } catch { if (Get-Command Write-ToolkitDebugOnly -ErrorAction Ignore) { Write-ToolkitDebugOnly ('[DEBUG] Invoke-SbChecks: ' + $_.Exception.Message) } }
     $track = 'Compat'
     if ($build -ge 26200) { $track = 'Main' }
     Initialize-SbTrack -Track $track

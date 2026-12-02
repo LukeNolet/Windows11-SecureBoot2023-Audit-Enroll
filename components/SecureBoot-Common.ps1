@@ -191,7 +191,7 @@ function Get-SbStateSafe {
     try {
         $enabled = Confirm-SecureBootUEFI -ErrorAction Stop
         return New-Object PSObject -Property @{ Supported = $true; Enabled = [bool]$enabled; Source = 'Confirm-SecureBootUEFI' }
-    } catch { }
+    } catch { if (Get-Command Write-ToolkitDebugOnly -ErrorAction Ignore) { Write-ToolkitDebugOnly ('[DEBUG] Get-SbStateSafe: ' + $_.Exception.Message) } }
 
     # Layer 2: SecureBoot\State registry value, then PEFirmwareType = 2 (UEFI)
     $sbRegVal = Get-ToolkitRegValue -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\SecureBoot\State' -Name 'UEFISecureBootEnabled'
@@ -212,7 +212,7 @@ function Get-SbTaskSafe {
             $st = [string]$t.State
             return New-Object PSObject -Property @{ Exists = $true; Disabled = ($st -eq 'Disabled'); State = $st; Source = 'ScheduledTasks' }
         }
-    } catch { }
+    } catch { if (Get-Command Write-ToolkitDebugOnly -ErrorAction Ignore) { Write-ToolkitDebugOnly ('[DEBUG] Get-SbTaskSafe: ' + $_.Exception.Message) } }
 
     # Layer 2: Native schtasks.exe CLI fallback (older/minimal Windows 10 builds)
     try {
@@ -226,7 +226,7 @@ function Get-SbTaskSafe {
                 return New-Object PSObject -Property @{ Exists = $true; Disabled = $isDis; State = $st; Source = 'schtasks' }
             }
         }
-    } catch { }
+    } catch { if (Get-Command Write-ToolkitDebugOnly -ErrorAction Ignore) { Write-ToolkitDebugOnly ('[DEBUG] Get-SbTaskSafe: ' + $_.Exception.Message) } }
 
     return New-Object PSObject -Property @{ Exists = $false; Disabled = $false; State = 'NotFound'; Source = 'None' }
 }
@@ -297,7 +297,7 @@ function Get-SbUefiCertInventory {
             $inv.Kek2011    = ($kekText -match 'Microsoft Corporation KEK CA 2011')
             $inv.Kek2023    = ($kekText -match 'Microsoft Corporation KEK 2K CA 2023')
         }
-    } catch { }
+    } catch { if (Get-Command Write-ToolkitDebugOnly -ErrorAction Ignore) { Write-ToolkitDebugOnly ('[DEBUG] Get-SbUefiCertInventory: ' + $_.Exception.Message) } }
 
     return $inv
 }
@@ -340,9 +340,9 @@ function Get-SbFirmwareInfo {
         if ($null -ne $bios) {
             $ver = [string](Get-ToolkitSafeProperty -InputObject $bios -PropertyName 'SMBIOSBIOSVersion' -DefaultValue '')
             $rd = Get-ToolkitSafeProperty -InputObject $bios -PropertyName 'ReleaseDate' -DefaultValue $null
-            if ($null -ne $rd) { try { $date = ([datetime]$rd).ToString('yyyy-MM-dd') } catch { } }
+            if ($null -ne $rd) { try { $date = ([datetime]$rd).ToString('yyyy-MM-dd') } catch { if (Get-Command Write-ToolkitDebugOnly -ErrorAction Ignore) { Write-ToolkitDebugOnly ('[DEBUG] Get-SbFirmwareInfo: ' + $_.Exception.Message) } } }
         }
-    } catch { }
+    } catch { if (Get-Command Write-ToolkitDebugOnly -ErrorAction Ignore) { Write-ToolkitDebugOnly ('[DEBUG] Get-SbFirmwareInfo: ' + $_.Exception.Message) } }
     if ([string]::IsNullOrEmpty($ver)) {
         $ver  = [string](Get-ToolkitRegValue -Path 'HKLM:\HARDWARE\DESCRIPTION\System\BIOS' -Name 'BIOSVersion')
         $date = [string](Get-ToolkitRegValue -Path 'HKLM:\HARDWARE\DESCRIPTION\System\BIOS' -Name 'BIOSReleaseDate')
