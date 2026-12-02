@@ -89,6 +89,9 @@ scripts never set the DBX revocation bits, which cannot be undone.
 
 ### `AvailableUpdates` bits
 
+<details>
+<summary>AvailableUpdates bits (click to expand)</summary>
+
 | Bit | Meaning | Set by these scripts |
 | :--- | :--- | :--- |
 | `0x0004` | Add Microsoft Corporation KEK 2K CA 2023 to KEK | Mode 1 |
@@ -101,7 +104,12 @@ scripts never set the DBX revocation bits, which cannot be undone.
 
 ---
 
+</details>
+
 ## Exit codes
+
+<details>
+<summary>Exit codes (click to expand)</summary>
 
 Shared codes for every toolkit script: `0` OK, `1` error (also: not admin, UAC
 declined), `2` blocked, `3` and up tool-specific.
@@ -138,7 +146,12 @@ Ctrl+C followed by "Terminate batch job (Y/N)? Y" can leave behind.
 
 ---
 
+</details>
+
 ## What the check script reports
+
+<details>
+<summary>What the check script reports (click to expand)</summary>
 
 The check is read-only. It prints eight numbered lines, then a verdict, the required
 action steps, advisories and, when an update is needed, a BitLocker warning.
@@ -170,7 +183,12 @@ was logged after the last start), and the blockers `1032` (BitLocker configurati
 `0x80070057`, `0x80070490`, `0x800705B4`, `0xC0000022`, `0xC00000BB`, `0xC000000D`,
 `0x800F081F`.
 
+</details>
+
 ## What the update script asks, in order
+
+<details>
+<summary>What the update script asks, in order (click to expand)</summary>
 
 | Check | Question or gate | Exit when it stops |
 | :--- | :--- | :--- |
@@ -187,7 +205,12 @@ was logged after the last start), and the blockers `1032` (BitLocker configurati
 
 ---
 
+</details>
+
 ## Legacy BIOS (CSM) PCs
+
+<details>
+<summary>Legacy BIOS (CSM) PCs (click to expand)</summary>
 
 Secure Boot only works when the PC boots in UEFI mode, and UEFI boot needs a GPT system
 disk. `legacy-bios\Check-LegacyBios-UefiReadiness.cmd` is read-only. It checks the boot
@@ -209,7 +232,12 @@ to the log file. Build older than Windows 10 1703 (no `mbr2gpt`): exit `2`.
 
 ---
 
+</details>
+
 ## Switches, logs and running indicator
+
+<details>
+<summary>Switches, logs and running indicator (click to expand)</summary>
 
 | Switch | Effect |
 | :--- | :--- |
@@ -238,7 +266,12 @@ to the log file. Build older than Windows 10 1703 (no `mbr2gpt`): exit `2`.
 
 ---
 
+</details>
+
 ## For developers
+
+<details>
+<summary>For developers (click to expand)</summary>
 
 * The PowerShell code lives in `components\`. Each root `.cmd` file embeds copies of
   the components it needs between `# >>> COMPONENT <path>` and `# <<< COMPONENT <path>`
@@ -262,7 +295,12 @@ to the log file. Build older than Windows 10 1703 (no `mbr2gpt`): exit `2`.
   `AvailableUpdates` bitmask and error decoder, script inspector, reference docs).
   `npm run dev` starts it.
 
+</details>
+
 ## Dependency check at start
+
+<details>
+<summary>Dependency check at start (click to expand)</summary>
 
 Before anything is read or changed, all three scripts check that this PC can run them
 (shared `Toolkit-DependencyCheck`) and print one line per problem with an `Action:` line.
@@ -282,7 +320,12 @@ code `11` and names the right script.
 
 ---
 
+</details>
+
 ## Sources
+
+<details>
+<summary>Sources (click to expand)</summary>
 
 - [Registry key updates for Secure Boot: Windows devices with IT-managed updates](https://support.microsoft.com/en-us/topic/registry-key-updates-for-secure-boot-windows-devices-with-it-managed-updates-a7be69c9-4634-42e1-9ca1-df06f43f360d) - Microsoft Support: `AvailableUpdates` bits, servicing registry values, task name.
 - [Windows Secure Boot key creation and management guidance](https://learn.microsoft.com/en-us/windows-hardware/manufacture/desktop/windows-secure-boot-key-creation-and-management-guidance) - Microsoft Learn: db, KEK and certificate names.
@@ -302,6 +345,8 @@ code `11` and names the right script.
 - [Security identifiers](https://learn.microsoft.com/en-us/windows-server/identity/ad-ds/manage/understand-security-identifiers) - Microsoft Learn: the High and System mandatory level SIDs (`S-1-16-12288`, `S-1-16-16384`) that the shared launcher checks for administrator rights.
 - [Install PowerShell 7 on Windows](https://learn.microsoft.com/en-us/powershell/scripting/install/installing-powershell-on-windows) - Microsoft Learn: PowerShell 7 installs side by side with Windows PowerShell 5.1, x64 and Arm64 packages only, and the winget and MSI commands the dependency check shows.
 - [PowerShell Support Lifecycle](https://learn.microsoft.com/en-us/powershell/scripting/install/powershell-support-lifecycle) - Microsoft Learn: which PowerShell 7 releases are still supported, used for the dependency check's PowerShell 7 advice.
+
+</details>
 
 ## License
 
