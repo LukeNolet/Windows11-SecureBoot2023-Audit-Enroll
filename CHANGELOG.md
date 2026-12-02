@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- Only PowerShell and Windows Terminal published by Microsoft are used: a valid Microsoft Authenticode
+  signature, or for Store apps the package with publisher id `8wekyb3d8bbwe`; anything else is ignored with a
+  warning. Windows Terminal from the Microsoft Store is found (alias, `where.exe`, package folder).
+  PowerShell preview is supported only when no stable PowerShell 7 exists: it warns and asks (default:
+  fall back to Windows PowerShell 5.1); new `/AllowPreview` switch skips the question; non-interactive
+  runs fall back. Synced from Powershell-sub-components- 1.10.1.
+
 ### Fixed
 - PowerShell 7 installed from the Microsoft Store (MSIX, under `WindowsApps`) was reported as not
   installed, and the launcher ignored it and ran Windows PowerShell 5.1, because only the MSI path
