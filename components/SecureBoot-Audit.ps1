@@ -22,7 +22,7 @@ function Show-SbTpmReadiness {
         if ($null -ne $win32Tpm -and ($win32Tpm.PSObject.Properties.Name -contains 'SpecVersion') -and -not [string]::IsNullOrEmpty($win32Tpm.SpecVersion)) {
             $tpmSpec = ([string]$win32Tpm.SpecVersion).Split(',')[0].Trim()
         }
-    } catch { Write-ToolkitDebugOnly ('[DEBUG] Show-SbTpmReadiness: ' + $_.Exception.Message) }
+    } catch { if (Get-Command Write-ToolkitDebugOnly -ErrorAction Ignore) { Write-ToolkitDebugOnly ('[DEBUG] Show-SbTpmReadiness: ' + $_.Exception.Message) } }
 
     $tpmQueried = $false
     $tpmPresent = $false
@@ -104,7 +104,7 @@ function Get-SbRebootEventStartTime {
             $bootDt = [datetime]$boot
             if ($bootDt -gt $since) { $since = $bootDt }
         }
-    } catch { Write-ToolkitDebugOnly ('[DEBUG] Get-SbRebootEventStartTime: ' + $_.Exception.Message) }
+    } catch { if (Get-Command Write-ToolkitDebugOnly -ErrorAction Ignore) { Write-ToolkitDebugOnly ('[DEBUG] Get-SbRebootEventStartTime: ' + $_.Exception.Message) } }
     return $since
 }
 
@@ -151,12 +151,12 @@ function Invoke-SbServicingAndEventAudit {
     $fwInfoEvent = $null
     $fwErrEvent  = $null
     $rebootEvent = $null
-    try { $fwInfoEvent = @(Get-WinEvent -FilterHashtable @{ LogName = 'System'; ProviderName = 'Microsoft-Windows-TPM-WMI'; Id = 1801, 1808 } -MaxEvents 1 -ErrorAction Stop) | Select-Object -First 1 } catch { Write-ToolkitDebugOnly ('[DEBUG] Invoke-SbServicingAndEventAudit: ' + $_.Exception.Message) }
-    try { $fwErrEvent  = @(Get-WinEvent -FilterHashtable @{ LogName = 'System'; ProviderName = 'Microsoft-Windows-TPM-WMI'; Id = 1032, 1795, 1796, 1797, 1798, 1802, 1803 } -MaxEvents 1 -ErrorAction Stop) | Select-Object -First 1 } catch { Write-ToolkitDebugOnly ('[DEBUG] Invoke-SbServicingAndEventAudit: ' + $_.Exception.Message) }
+    try { $fwInfoEvent = @(Get-WinEvent -FilterHashtable @{ LogName = 'System'; ProviderName = 'Microsoft-Windows-TPM-WMI'; Id = 1801, 1808 } -MaxEvents 1 -ErrorAction Stop) | Select-Object -First 1 } catch { if (Get-Command Write-ToolkitDebugOnly -ErrorAction Ignore) { Write-ToolkitDebugOnly ('[DEBUG] Invoke-SbServicingAndEventAudit: ' + $_.Exception.Message) } }
+    try { $fwErrEvent  = @(Get-WinEvent -FilterHashtable @{ LogName = 'System'; ProviderName = 'Microsoft-Windows-TPM-WMI'; Id = 1032, 1795, 1796, 1797, 1798, 1802, 1803 } -MaxEvents 1 -ErrorAction Stop) | Select-Object -First 1 } catch { if (Get-Command Write-ToolkitDebugOnly -ErrorAction Ignore) { Write-ToolkitDebugOnly ('[DEBUG] Invoke-SbServicingAndEventAudit: ' + $_.Exception.Message) } }
     # 1800 counts only when it was logged after the last start: once the PC has restarted,
     # that reboot request has been served and must not keep the verdict at "staged".
     $rebootSince = Get-SbRebootEventStartTime
-    try { $rebootEvent = @(Get-WinEvent -FilterHashtable @{ LogName = 'System'; ProviderName = 'Microsoft-Windows-TPM-WMI'; Id = 1800; StartTime = $rebootSince } -MaxEvents 1 -ErrorAction Stop) | Select-Object -First 1 } catch { Write-ToolkitDebugOnly ('[DEBUG] Invoke-SbServicingAndEventAudit: ' + $_.Exception.Message) }
+    try { $rebootEvent = @(Get-WinEvent -FilterHashtable @{ LogName = 'System'; ProviderName = 'Microsoft-Windows-TPM-WMI'; Id = 1800; StartTime = $rebootSince } -MaxEvents 1 -ErrorAction Stop) | Select-Object -First 1 } catch { if (Get-Command Write-ToolkitDebugOnly -ErrorAction Ignore) { Write-ToolkitDebugOnly ('[DEBUG] Invoke-SbServicingAndEventAudit: ' + $_.Exception.Message) } }
 
     $bootMgrReady   = if ($null -ne $capable) { [int]$capable -ge 2 } else { ($status -eq 'Updated') }
     $fully2023Ready = $Certs.Has2023 -and $Certs.Kek2023 -and $bootMgrReady -and (-not $Certs.Needs3p2023) -and (-not $isStaged)
@@ -263,7 +263,7 @@ function Show-SbEndpointSecurity {
             if ([string]::IsNullOrEmpty($dn) -or $dn -eq 'Windows Defender' -or $dn -eq 'Microsoft Defender Antivirus') { continue }
             if (-not $avList.Contains($dn)) { $avList.Add($dn) }
         }
-    } catch { Write-ToolkitDebugOnly ('[DEBUG] Show-SbEndpointSecurity: ' + $_.Exception.Message) }
+    } catch { if (Get-Command Write-ToolkitDebugOnly -ErrorAction Ignore) { Write-ToolkitDebugOnly ('[DEBUG] Show-SbEndpointSecurity: ' + $_.Exception.Message) } }
 
     $tpOn      = $false
     $tpChecked = $false
@@ -275,7 +275,7 @@ function Show-SbEndpointSecurity {
                 $tpChecked = $true
             }
         }
-    } catch { Write-ToolkitDebugOnly ('[DEBUG] Show-SbEndpointSecurity: ' + $_.Exception.Message) }
+    } catch { if (Get-Command Write-ToolkitDebugOnly -ErrorAction Ignore) { Write-ToolkitDebugOnly ('[DEBUG] Show-SbEndpointSecurity: ' + $_.Exception.Message) } }
     if (-not $tpChecked) {
         $tpVal = Get-ToolkitRegValue -Path 'HKLM:\SOFTWARE\Microsoft\Windows Defender\Features' -Name 'TamperProtection'
         $tpOn  = ($tpVal -eq 5 -or $tpVal -eq 1)
