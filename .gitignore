@@ -37,3 +37,22 @@ Thumbs.db
 dist/
 node_modules/
 package-lock.json
+
+# Local dev server, preview app, and workspace artifacts
+.aistudio/
+.playwright-cli/
+.vite/
+.env
+.env.*
+!.env.example
+bun.lock
+bun.lockb
+yarn.lock
+pnpm-lock.yaml
+index.html
+metadata.json
+package.json
+server.ts
+tsconfig.json
+vite.config.ts
+/src/
