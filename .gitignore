@@ -56,3 +56,4 @@ server.ts
 tsconfig.json
 vite.config.ts
 /src/
+.serena/

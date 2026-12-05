@@ -7,9 +7,9 @@
     "Update-SecureBoot-Compat.cmd",
     "legacy-bios/Check-LegacyBios-UefiReadiness.cmd"
   ],
+  "functionPrefix": "Sb",
   "versionFiles": [
-    "CHANGELOG.md",
-    "package.json"
+    "CHANGELOG.md"
   ],
   "ignore": [
     "node_modules/",
