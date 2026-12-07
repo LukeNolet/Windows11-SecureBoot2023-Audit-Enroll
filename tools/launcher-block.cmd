@@ -5,6 +5,7 @@
 :: Inputs (set above this block): TOOL_NAME TOOL_VERSION TOOL_TITLE
 ::   TOOL_ADMIN_REASON TOOL_ADMIN_REASON2 TOOL_UAC_DEFAULT(Y/N) TOOL_SWITCHES
 ::   TOOL_ALLOW_POSITIONAL(0/1) TOOL_PS5_ONLY(0/1) TOOL_DEFAULT_EXIT(0/1)
+::   TOOL_REQUIRE_ADMIN(1/0, default 1)
 :: Exit codes: 0 OK or warnings only | 1 script error, not admin, cancelled
 ::             2 blocked or critical finding | 3+ tool-specific (see README)
 :: ----------------------------------------------------------------------------
@@ -17,6 +18,7 @@ set "PF64=%ProgramFiles%"
 if defined ProgramW6432 set "PF64=%ProgramW6432%"
 if not defined TOOL_UAC_DEFAULT set "TOOL_UAC_DEFAULT=Y"
 if not defined TOOL_DEFAULT_EXIT set "TOOL_DEFAULT_EXIT=0"
+if not defined TOOL_REQUIRE_ADMIN set "TOOL_REQUIRE_ADMIN=1"
 set "TOOLKIT_LAUNCHER_VERSION=1"
 set "TOOLKIT_FORCE_PS5=0"
 set "TOOLKIT_NONINTERACTIVE=0"
@@ -147,8 +149,9 @@ if defined TK_WT_EXE "%PS5_EXE%" -NoProfile -ExecutionPolicy Bypass -Command "$p
 if defined TK_WT_EXE if "%ERRORLEVEL%"=="20" set "TK_WT_EXE="
 :TK_WT_FOUND
 
-:: 1. ADMINISTRATOR CHECK (fltmc, then High / System integrity SID)
+:: 1. ADMINISTRATOR CHECK (fltmc, then High / System integrity SID; skipped if TOOL_REQUIRE_ADMIN=0)
 set "IS_ADMIN=0"
+if "%TOOL_REQUIRE_ADMIN%"=="0" goto TK_ADMIN_OK
 "%SYS_DIR%\fltmc.exe" >nul 2>&1
 if "%ERRORLEVEL%"=="0" set "IS_ADMIN=1"
 if "%IS_ADMIN%"=="1" goto TK_ADMIN_OK
